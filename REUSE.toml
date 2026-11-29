@@ -1,0 +1,33 @@
+version = 1
+
+[[annotations]]
+path = [
+    ".claude/settings.json",
+    ".codex/**",
+    ".devcontainer/**",
+    ".gitignore",
+    ".vscode/**",
+    "Cargo.lock",
+    "CMakeLists.txt",
+    "**/CMakeLists.txt",
+    "**/README.md",
+    "**/AGENTS.md",
+    "rustfmt.toml",
+    "skills-lock.json",
+    "**/qmldir",
+    "**/*.settei.xml",
+    "wallpapers/fluo-dark.png",
+    "wallpapers/fluo-light.png",
+]
+SPDX-FileCopyrightText = "2026 Pier Luigi Fiorini"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = ["tools/**"]
+SPDX-FileCopyrightText = "2026 Pier Luigi Fiorini"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ".agents/skills/git-commit/SKILL.md"
+SPDX-FileCopyrightText = "2026 Pier Luigi Fiorini"
+SPDX-License-Identifier = "MIT"

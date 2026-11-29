@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "git-commit": {
+      "source": "plfiorini/agents",
+      "commit": "5c8edb4a296f6acca30e8a4bfabacd0518c391a5",
+      "sourceType": "github",
+      "skillPath": "skills/git-commit/SKILL.md",
+      "computedHash": "5a84d429e08a0c11a4beaa5298441c306e47e956e5485b87e435fe255f0f62fc"
+    }
+  }
+}

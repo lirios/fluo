@@ -1,0 +1,52 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Fluo: Run compositor",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "-p", "fluo-compositor"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Fluo: Run session manager",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "-p", "fluo-session"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Fluo: Run portal backend",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "-p", "xdg-desktop-portal-fluo"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Fluo: Run shell on host",
+      "type": "process",
+      "command": "quickshell",
+      "args": ["-p", "./shell"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Fluo: Run shell in nested compositor",
+      "type": "process",
+      "command": "env",
+      "args": ["-u", "WAYLAND_SOCKET", "WAYLAND_DISPLAY=${input:nestedWaylandDisplay}", "quickshell", "-p", "./shell"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "nestedWaylandDisplay",
+      "type": "promptString",
+      "description": "Enter the WAYLAND_DISPLAY socket name printed by the Fluo compositor"
+    }
+  ]
+}

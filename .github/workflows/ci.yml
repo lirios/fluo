@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check the shell
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:rawhide
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y cargo cmake ninja-build findutils gcc-c++ git pkgconf-pkg-config \
+            libxkbcommon-devel wayland-devel qt6-qtdeclarative-devel
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and stage Fluo
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          cmake --install build --prefix "$RUNNER_TEMP/fluo"
+      - name: Check QML syntax
+        run: find shell -type f -name '*.qml' -exec qmlformat-qt6 {} + >/dev/null

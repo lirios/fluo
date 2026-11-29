@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-compositor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+smithay = { version = "0.7", default-features = false, features = ["backend_winit", "desktop", "wayland_frontend"] }

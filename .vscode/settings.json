@@ -1,0 +1,10 @@
+{
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  },
+  "[qml]": {
+    "editor.defaultFormatter": "theqtcompany.qt-qml",
+    "editor.formatOnSave": true
+  }
+}

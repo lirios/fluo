@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::error::Error;
+
+use smithay::{
+    desktop::{PopupManager, Space, Window},
+    input::{Seat, SeatState},
+    reexports::wayland_server::DisplayHandle,
+    wayland::{
+        compositor::CompositorState,
+        output::OutputManagerState,
+        shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
+        shm::ShmState,
+    },
+};
+
+pub(crate) struct Aurora {
+    pub(crate) compositor: CompositorState,
+    pub(crate) xdg_shell: XdgShellState,
+    pub(crate) layer_shell: WlrLayerShellState,
+    pub(crate) shm: ShmState,
+    pub(crate) seats: SeatState<Self>,
+    pub(crate) seat: Seat<Self>,
+    pub(crate) space: Space<Window>,
+    pub(crate) popups: PopupManager,
+}
+
+impl Aurora {
+    pub(crate) fn new(display: &DisplayHandle) -> Result<Self, Box<dyn Error>> {
+        let mut seats = SeatState::new();
+        let mut seat = seats.new_wl_seat(display, "fluo");
+        seat.add_keyboard(Default::default(), 200, 25)?;
+        seat.add_pointer();
+        OutputManagerState::new_with_xdg_output::<Self>(display);
+
+        Ok(Self {
+            compositor: CompositorState::new::<Self>(display),
+            xdg_shell: XdgShellState::new::<Self>(display),
+            layer_shell: WlrLayerShellState::new::<Self>(display),
+            shm: ShmState::new::<Self>(display, vec![]),
+            seats,
+            seat,
+            space: Space::default(),
+            popups: PopupManager::default(),
+        })
+    }
+}
