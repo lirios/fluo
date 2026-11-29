@@ -32,21 +32,6 @@
       "args": ["-p", "./shell"],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
-    },
-    {
-      "label": "Fluo: Run shell in nested compositor",
-      "type": "process",
-      "command": "env",
-      "args": ["-u", "WAYLAND_SOCKET", "WAYLAND_DISPLAY=${input:nestedWaylandDisplay}", "quickshell", "-p", "./shell"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "problemMatcher": []
-    }
-  ],
-  "inputs": [
-    {
-      "id": "nestedWaylandDisplay",
-      "type": "promptString",
-      "description": "Enter the WAYLAND_DISPLAY socket name printed by the Fluo compositor"
     }
   ]
 }

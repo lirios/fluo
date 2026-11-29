@@ -19,6 +19,7 @@ use smithay::{
 
 use crate::{
     runtime::{self, Runtime},
+    shell,
     state::Aurora,
 };
 
@@ -90,6 +91,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         "Fluo listening on WAYLAND_DISPLAY={}",
         socket_name.to_string_lossy()
     );
+    shell::supervise(&handle, display_handle, socket_name)?;
     runtime::run(event_loop, runtime, |backend| {
         backend.window().request_redraw()
     })

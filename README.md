@@ -51,30 +51,27 @@ shell's environment.
 
 ### Try the nested desktop
 
-In VS Code, open **Tasks: Run Task** and choose a **Fluo** task. To run the
-shell inside Fluo:
-
-1. Run **Fluo: Run compositor**. Fluo opens a window on the host desktop and
-   prints the name of its Wayland socket.
-2. Run **Fluo: Run shell in nested compositor** and enter the printed socket
-   name.
+In VS Code, open **Tasks: Run Task** and run **Fluo: Run compositor**. Fluo
+opens a window on the host desktop and starts Quickshell on a private
+connection. If Quickshell exits, Fluo restarts it with a growing delay, and
+gives up after 5 restarts within a minute.
 
 The nested compositor needs a graphical session with EGL support. When running
 from the dev container, it needs access to the host display and working EGL.
 
 ### Run from a terminal
 
-Start the compositor from the repository root:
+Start the compositor from the repository root. It starts Quickshell from
+`./shell`, or from `$FLUO_SHELL_PATH` if set:
 
 ```sh
 cargo run -p fluo-compositor
 ```
 
-In a second terminal, run the shell or a native Wayland app. Replace
+In a second terminal, run a native Wayland app. Replace
 `wayland-1` with the socket name printed by Fluo:
 
 ```sh
-env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-1 quickshell -p ./shell
 env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-1 foot
 ```
 
@@ -105,10 +102,9 @@ coordinates building and installing the Rust binaries, shell, and wallpapers.
 
 ### Shell and portal design
 
-The planned session has the compositor launch Quickshell over a private
-Wayland socketpair. The compositor will grant shell-only Wayland interfaces
-to that connection. Applications will continue to use the regular Wayland
-listener. The quick-start commands use that listener today.
+The compositor launches Quickshell over a private Wayland socketpair and
+restarts it when it exits. It will grant shell-only Wayland interfaces to that
+connection. Applications use the regular Wayland listener.
 
 The portal backend will receive requests from `xdg-desktop-portal` over
 D-Bus and ask Quickshell to show dialogs over a separate authenticated IPC
