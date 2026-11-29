@@ -6,17 +6,60 @@ use smithay::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
         KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
     },
-    desktop::WindowSurfaceType,
+    desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     input::{
         keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
-    utils::SERIAL_COUNTER,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point, SERIAL_COUNTER},
+    wayland::shell::wlr_layer::Layer,
 };
 
 use crate::state::Aurora;
 
 impl Aurora {
+    fn layer_at(
+        &self,
+        location: Point<f64, Logical>,
+        layers: &[Layer],
+    ) -> Option<(LayerSurface, Point<i32, Logical>)> {
+        let output = self.space.outputs().next()?;
+        let origin = self.space.output_geometry(output)?.loc;
+        let map = layer_map_for_output(output);
+        layers.iter().find_map(|layer| {
+            let surface = map.layer_under(*layer, location - origin.to_f64())?;
+            let loc = map.layer_geometry(surface)?.loc + origin;
+            Some((surface.clone(), loc))
+        })
+    }
+
+    fn surface_under(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let from_layer = |(layer, origin): (LayerSurface, Point<i32, Logical>)| {
+            layer
+                .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
+                .map(|(surface, offset)| (surface, (origin + offset).to_f64()))
+        };
+        self.layer_at(location, &[Layer::Overlay, Layer::Top])
+            .and_then(from_layer)
+            .or_else(|| {
+                self.space
+                    .element_under(location)
+                    .and_then(|(window, origin)| {
+                        window
+                            .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
+                            .map(|(surface, offset)| (surface, (origin + offset).to_f64()))
+                    })
+            })
+            .or_else(|| {
+                self.layer_at(location, &[Layer::Bottom, Layer::Background])
+                    .and_then(from_layer)
+            })
+    }
+
     pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
         let keyboard = self.seat.get_keyboard().unwrap();
         let pointer = self.seat.get_pointer().unwrap();
@@ -42,14 +85,7 @@ impl Aurora {
                     return;
                 };
                 let location = event.position_transformed(geometry.size) + geometry.loc.to_f64();
-                let focus = self
-                    .space
-                    .element_under(location)
-                    .and_then(|(window, origin)| {
-                        window
-                            .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
-                            .map(|(surface, offset)| (surface, (origin + offset).to_f64()))
-                    });
+                let focus = self.surface_under(location);
                 pointer.motion(
                     self,
                     focus,
@@ -64,25 +100,33 @@ impl Aurora {
             InputEvent::PointerButton { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 let state = event.state();
+                let top_layer =
+                    self.layer_at(pointer.current_location(), &[Layer::Overlay, Layer::Top]);
                 if state == ButtonState::Pressed && !pointer.is_grabbed() {
-                    let window = self
-                        .space
-                        .element_under(pointer.current_location())
-                        .map(|(window, _)| window.clone());
-                    if let Some(window) = &window {
-                        self.space.raise_element(window, true);
-                    }
-                    for window in self.space.elements() {
-                        if let Some(toplevel) = window.toplevel() {
-                            toplevel.send_pending_configure();
+                    if let Some((layer, _)) = top_layer {
+                        if layer.can_receive_keyboard_focus() {
+                            keyboard.set_focus(self, Some(layer.wl_surface().clone()), serial);
                         }
+                    } else {
+                        let window = self
+                            .space
+                            .element_under(pointer.current_location())
+                            .map(|(window, _)| window.clone());
+                        if let Some(window) = &window {
+                            self.space.raise_element(window, true);
+                        }
+                        for window in self.space.elements() {
+                            if let Some(toplevel) = window.toplevel() {
+                                toplevel.send_pending_configure();
+                            }
+                        }
+                        let focus = window.and_then(|window| {
+                            window
+                                .toplevel()
+                                .map(|toplevel| toplevel.wl_surface().clone())
+                        });
+                        keyboard.set_focus(self, focus, serial);
                     }
-                    let focus = window.and_then(|window| {
-                        window
-                            .toplevel()
-                            .map(|toplevel| toplevel.wl_surface().clone())
-                    });
-                    keyboard.set_focus(self, focus, serial);
                 }
                 pointer.button(
                     self,
