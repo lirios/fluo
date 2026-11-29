@@ -17,7 +17,6 @@ Variants {
         screen: modelData
         focusable: false
         exclusionMode: ExclusionMode.Ignore
-        mask: Region {}
         color: backgroundWindow.darkMode ? "#17152c" : "#dcdaf0"
         WlrLayershell.layer: WlrLayer.Background
         WlrLayershell.namespace: "fluo:background"

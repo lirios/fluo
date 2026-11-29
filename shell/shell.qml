@@ -5,10 +5,17 @@
 
 import Quickshell
 
-import "Modules/Background"
-import "Modules/Shelf"
+import qs.Modules.Background
+import qs.Modules.Shelf
 
 ShellRoot {
-    Background {}
-    Shelf {}
+    PopupCatcher {
+        id: popupCatcher
+
+        Background {}
+
+        Shelf {
+            popupCatcher: popupCatcher
+        }
+    }
 }

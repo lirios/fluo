@@ -18,4 +18,6 @@ _fluo_prepend_path QT_PLUGIN_PATH "${QT_PLUGIN_PATH-}" '@CMAKE_INSTALL_FULL_LIBD
 _fluo_prepend_path QML_IMPORT_PATH "${QML_IMPORT_PATH-}" '@CMAKE_INSTALL_PREFIX_SH@/qml'
 _fluo_prepend_path QML_IMPORT_PATH "${QML_IMPORT_PATH-}" '@CMAKE_INSTALL_FULL_LIBDIR_SH@/qt6/qml'
 
+_fluo_prepend_path XDG_DATA_DIRS "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" '@CMAKE_INSTALL_FULL_DATADIR_SH@'
+
 unset -f _fluo_prepend_path

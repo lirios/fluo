@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <enum id="io.liri.fluo.ShelfLocation">
+    <value nick="top" value="0"/>
+    <value nick="bottom" value="1"/>
+    <value nick="left" value="2"/>
+    <value nick="right" value="3"/>
+  </enum>
+  <enum id="io.liri.fluo.ShelfSize">
+    <value nick="small" value="0"/>
+    <value nick="medium" value="1"/>
+    <value nick="large" value="2"/>
+  </enum>
+  <enum id="io.liri.fluo.ShelfHidePolicy">
+    <value nick="never" value="0"/>
+    <value nick="automatic" value="1"/>
+  </enum>
+  <schema id="io.liri.fluo.shelf" path="/io/liri/fluo/shelf/">
+    <key name="location" enum="io.liri.fluo.ShelfLocation">
+      <default>bottom</default>
+      <summary>Shelf Location</summary>
+      <description>
+        Which screen edge to place the shelf on.
+        Possible values are "top", "bottom", "left" or "right".
+      </description>
+    </key>
+    <key name="size" enum="io.liri.fluo.ShelfSize">
+      <default>medium</default>
+      <summary>Shelf Size</summary>
+      <description>
+        Height of shelf if horizontal, or the width if it is vertical.
+        Possible values are "small", "medium" or "large".
+      </description>
+    </key>
+    <key name="hide-policy" enum="io.liri.fluo.ShelfHidePolicy">
+      <default>never</default>
+      <summary>Shelf Hide Policy</summary>
+      <description>
+        Hide the shelf when it isn't being used.
+      </description>
+    </key>
+    <key name="pinned-apps" type="stringlist">
+      <default>
+        <item>io.liri.Terminal</item>
+        <item>io.liri.Settings</item>
+      </default>
+      <summary>Pinned applications</summary>
+      <description>
+        Applications that appear permanently on the shelf, regardless of whether they are running or not.
+      </description>
+    </key>
+  </schema>
+</schemalist>
