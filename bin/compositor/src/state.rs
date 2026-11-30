@@ -10,15 +10,18 @@ use smithay::{
     wayland::{
         compositor::CompositorState,
         output::OutputManagerState,
+        selection::data_device::DataDeviceState,
         shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
         shm::ShmState,
     },
 };
 
 pub(crate) struct Aurora {
+    pub(crate) display: DisplayHandle,
     pub(crate) compositor: CompositorState,
     pub(crate) xdg_shell: XdgShellState,
     pub(crate) layer_shell: WlrLayerShellState,
+    pub(crate) data_device: DataDeviceState,
     pub(crate) shm: ShmState,
     pub(crate) seats: SeatState<Self>,
     pub(crate) seat: Seat<Self>,
@@ -35,9 +38,11 @@ impl Aurora {
         OutputManagerState::new_with_xdg_output::<Self>(display);
 
         Ok(Self {
+            display: display.clone(),
             compositor: CompositorState::new::<Self>(display),
             xdg_shell: XdgShellState::new::<Self>(display),
             layer_shell: WlrLayerShellState::new::<Self>(display),
+            data_device: DataDeviceState::new::<Self>(display),
             shm: ShmState::new::<Self>(display, vec![]),
             seats,
             seat,

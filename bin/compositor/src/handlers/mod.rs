@@ -8,12 +8,22 @@ mod xdg_shell;
 pub(crate) use compositor::ClientState;
 
 use smithay::{
-    delegate_output, delegate_seat, delegate_shm,
+    delegate_data_device, delegate_output, delegate_seat, delegate_shm,
     input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
-    reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    reexports::wayland_server::{
+        Resource,
+        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+    },
     wayland::{
         buffer::BufferHandler,
         output::OutputHandler,
+        selection::{
+            SelectionHandler,
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                set_data_device_focus,
+            },
+        },
         shm::{ShmHandler, ShmState},
     },
 };
@@ -40,10 +50,30 @@ impl SeatHandler for Aurora {
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
+        set_data_device_focus(&self.display, seat, client);
+    }
 }
+
+impl SelectionHandler for Aurora {
+    type SelectionUserData = ();
+}
+
+impl DataDeviceHandler for Aurora {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device
+    }
+}
+
+impl ClientDndGrabHandler for Aurora {}
+
+impl ServerDndGrabHandler for Aurora {}
 
 impl OutputHandler for Aurora {}
 
 delegate_shm!(Aurora);
 delegate_seat!(Aurora);
 delegate_output!(Aurora);
+delegate_data_device!(Aurora);
