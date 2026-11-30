@@ -172,12 +172,32 @@ fn shell_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("shell"))
 }
 
+// D-Bus activated apps get the bus daemon's environment, which still names the host display
+fn update_activation_environment(socket_name: &OsString) {
+    // Only fluo-session's private bus is ours to change; the host bus would redirect its apps
+    if std::env::var_os("FLUO_SESSION_BUS").is_none() {
+        return;
+    }
+    let mut wayland_display = OsString::from("WAYLAND_DISPLAY=");
+    wayland_display.push(socket_name);
+    match Command::new("dbus-update-activation-environment")
+        .arg(wayland_display)
+        .args(["XDG_SESSION_TYPE=wayland", "QT_QPA_PLATFORM=wayland"])
+        .status()
+    {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("dbus-update-activation-environment failed: {status}"),
+        Err(error) => eprintln!("Could not run dbus-update-activation-environment: {error}"),
+    }
+}
+
 /// Starts quickshell on a private Wayland connection and restarts it when it exits
 pub(crate) fn supervise<D: 'static>(
     handle: &LoopHandle<'static, D>,
     display: DisplayHandle,
     socket_name: OsString,
 ) -> Result<(), Box<dyn Error>> {
+    update_activation_environment(&socket_name);
     let mut shell = Shell {
         display,
         socket_name,

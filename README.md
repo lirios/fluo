@@ -76,11 +76,21 @@ env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-1 foot
 ```
 
 Run `quickshell -p ./shell` to try the shell directly in an existing Wayland
-session with layer-shell support. The session manager and portal backend
-currently provide starter entry points:
+session with layer-shell support.
+
+To run the compositor on its own D-Bus session bus, so apps launched from the
+Shelf are not activated in the host desktop, start it through the session
+manager. It wraps itself in `dbus-run-session` and runs `fluo-compositor` from
+the same directory, or `$FLUO_COMPOSITOR`:
 
 ```sh
+cargo build -p fluo-compositor
 cargo run -p fluo-session
+```
+
+The portal backend currently provides a starter entry point:
+
+```sh
 cargo run -p xdg-desktop-portal-fluo
 ```
 
