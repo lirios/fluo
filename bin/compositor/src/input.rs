@@ -27,10 +27,14 @@ impl Aurora {
         let output = self.space.outputs().next()?;
         let origin = self.space.output_geometry(output)?.loc;
         let map = layer_map_for_output(output);
+        // layer_under only checks bounding boxes, and a layer with an open popup has one
+        // that also covers the empty space between them, so check the real hit instead
         layers.iter().find_map(|layer| {
-            let surface = map.layer_under(*layer, location - origin.to_f64())?;
-            let loc = map.layer_geometry(surface)?.loc + origin;
-            Some((surface.clone(), loc))
+            map.layers_on(*layer).rev().find_map(|surface| {
+                let loc = map.layer_geometry(surface)?.loc + origin;
+                surface.surface_under(location - loc.to_f64(), WindowSurfaceType::ALL)?;
+                Some((surface.clone(), loc))
+            })
         })
     }
 
