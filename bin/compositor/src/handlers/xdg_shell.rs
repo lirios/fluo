@@ -19,6 +19,7 @@ use crate::state::Aurora;
 
 impl Aurora {
     pub(super) fn commit_toplevel(&mut self, surface: &WlSurface) {
+        self.wlr_toplevel_sync(surface);
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
@@ -64,9 +65,26 @@ impl XdgShellHandler for Aurora {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        self.foreign_toplevel_new(&surface);
+        self.wlr_toplevel_new(surface.wl_surface());
         let offset = 24 + (self.space.elements().count() % 8) as i32 * 28;
         self.space
             .map_element(Window::new_wayland_window(surface), (offset, offset), true);
+    }
+
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.foreign_toplevel_update(&surface);
+        self.wlr_toplevel_sync(surface.wl_surface());
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.foreign_toplevel_update(&surface);
+        self.wlr_toplevel_sync(surface.wl_surface());
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.foreign_toplevel_close(&surface);
+        self.wlr_toplevel_closed(surface.wl_surface());
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod compositor;
+mod foreign_toplevel_list;
 mod layer_shell;
+mod wlr_foreign_toplevel;
 mod xdg_shell;
 
 pub(crate) use compositor::ClientState;
+pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;
 
 use smithay::{
     delegate_data_device, delegate_output, delegate_seat, delegate_shm,
@@ -54,6 +57,7 @@ impl SeatHandler for Aurora {
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
         set_data_device_focus(&self.display, seat, client);
+        self.wlr_toplevel_sync_all();
     }
 }
 

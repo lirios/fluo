@@ -9,6 +9,7 @@ use smithay::{
     reexports::wayland_server::DisplayHandle,
     wayland::{
         compositor::CompositorState,
+        foreign_toplevel_list::ForeignToplevelListState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
@@ -16,11 +17,15 @@ use smithay::{
     },
 };
 
+use crate::handlers::WlrForeignToplevelState;
+
 pub(crate) struct Aurora {
     pub(crate) display: DisplayHandle,
     pub(crate) compositor: CompositorState,
     pub(crate) xdg_shell: XdgShellState,
     pub(crate) layer_shell: WlrLayerShellState,
+    pub(crate) foreign_toplevel_list: ForeignToplevelListState,
+    pub(crate) wlr_foreign_toplevel: WlrForeignToplevelState,
     pub(crate) data_device: DataDeviceState,
     pub(crate) shm: ShmState,
     pub(crate) seats: SeatState<Self>,
@@ -42,6 +47,8 @@ impl Aurora {
             compositor: CompositorState::new::<Self>(display),
             xdg_shell: XdgShellState::new::<Self>(display),
             layer_shell: WlrLayerShellState::new::<Self>(display),
+            foreign_toplevel_list: ForeignToplevelListState::new::<Self>(display),
+            wlr_foreign_toplevel: WlrForeignToplevelState::new(display),
             data_device: DataDeviceState::new::<Self>(display),
             shm: ShmState::new::<Self>(display, vec![]),
             seats,
