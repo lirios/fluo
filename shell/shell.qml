@@ -6,6 +6,7 @@
 import Quickshell
 
 import qs.Modules.Background
+import qs.Modules.Notifications
 import qs.Modules.Shelf
 
 ShellRoot {
@@ -17,5 +18,7 @@ ShellRoot {
         Shelf {
             popupCatcher: popupCatcher
         }
+
+        Notifications {}
     }
 }
