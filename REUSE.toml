@@ -16,6 +16,7 @@ path = [
     "skills-lock.json",
     "**/qmldir",
     "**/*.settei.xml",
+    "shell/Modules/Lock/pam/password.conf",
     "wallpapers/fluo-dark.png",
     "wallpapers/fluo-light.png",
 ]

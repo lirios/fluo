@@ -6,6 +6,7 @@
 import Quickshell
 
 import qs.Modules.Background
+import qs.Modules.Lock
 import qs.Modules.Notifications
 import qs.Modules.Shelf
 
@@ -21,4 +22,6 @@ ShellRoot {
 
         Notifications {}
     }
+
+    Lock {}
 }
