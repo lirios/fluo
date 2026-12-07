@@ -8,9 +8,12 @@ use smithay::{
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
-        shell::wlr_layer::{
-            Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
-            WlrLayerShellState,
+        shell::{
+            wlr_layer::{
+                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
+                WlrLayerShellState,
+            },
+            xdg::PopupSurface,
         },
     },
 };
@@ -19,7 +22,7 @@ use crate::state::Aurora;
 
 impl Aurora {
     pub(super) fn commit_layer_surface(&mut self, surface: &WlSurface) {
-        if let Some(output) = self
+        let output = self
             .space
             .outputs()
             .find(|output| {
@@ -27,8 +30,8 @@ impl Aurora {
                     .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
                     .is_some()
             })
-            .cloned()
-        {
+            .cloned();
+        if let Some(output) = output {
             let configured = with_states(surface, |states| {
                 states
                     .data_map
@@ -39,12 +42,20 @@ impl Aurora {
                     .initial_configure_sent
             });
             let mut map = layer_map_for_output(&output);
+            let before = map.non_exclusive_zone();
             map.arrange();
             if !configured {
                 if let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL) {
                     layer.layer_surface().send_configure();
                 }
             }
+            let resized = map.non_exclusive_zone() != before;
+            // The map is a lock guard that window management needs to take again
+            drop(map);
+            if resized {
+                self.rearrange_windows();
+            }
+            self.refresh_layer_focus();
         }
     }
 }
@@ -86,6 +97,16 @@ impl WlrLayerShellHandler for Aurora {
                 map.unmap_layer(&layer);
             }
         }
+        self.rearrange_windows();
+        self.refresh_layer_focus();
+        let focus = self.seat.get_keyboard().unwrap().current_focus();
+        if focus.is_some_and(|focus| focus == *surface.wl_surface()) {
+            self.focus_topmost();
+        }
+    }
+
+    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+        self.unconstrain_popup(&popup);
     }
 }
 

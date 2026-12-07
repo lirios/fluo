@@ -1,23 +1,31 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::error::Error;
+use std::{collections::HashSet, error::Error};
 
 use smithay::{
-    desktop::{PopupManager, Space, Window},
-    input::{Seat, SeatState},
-    reexports::wayland_server::DisplayHandle,
+    desktop::{PopupManager, Space},
+    input::{Seat, SeatState, keyboard::Keycode, pointer::CursorImageStatus},
+    reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     wayland::{
         compositor::CompositorState,
+        cursor_shape::CursorShapeManagerState,
         foreign_toplevel_list::ForeignToplevelListState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
-        shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
+        shell::{
+            wlr_layer::WlrLayerShellState,
+            xdg::{XdgShellState, decoration::XdgDecorationState},
+        },
         shm::ShmState,
     },
 };
 
-use crate::handlers::WlrForeignToplevelState;
+use crate::{
+    handlers::WlrForeignToplevelState,
+    input::{PointerState, Switcher},
+    window::Window,
+};
 
 pub(crate) struct Aurora {
     pub(crate) display: DisplayHandle,
@@ -32,6 +40,16 @@ pub(crate) struct Aurora {
     pub(crate) seat: Seat<Self>,
     pub(crate) space: Space<Window>,
     pub(crate) popups: PopupManager,
+    /// Every toplevel, from the least to the most recently used.
+    pub(crate) windows: Vec<Window>,
+    pub(crate) switcher: Option<Switcher>,
+    pub(crate) pointer: PointerState,
+    pub(crate) cursor_status: CursorImageStatus,
+    pub(crate) dnd_icon: Option<WlSurface>,
+    /// Keys taken by shortcuts, whose release is also kept from clients.
+    pub(crate) suppressed_keys: HashSet<Keycode>,
+    /// An exclusive layer surface holds the keyboard.
+    pub(crate) layer_has_focus: bool,
 }
 
 impl Aurora {
@@ -40,6 +58,9 @@ impl Aurora {
         let mut seat = seats.new_wl_seat(display, "fluo");
         seat.add_keyboard(Default::default(), 200, 25)?;
         seat.add_pointer();
+        seat.add_touch();
+        CursorShapeManagerState::new::<Self>(display);
+        XdgDecorationState::new::<Self>(display);
         OutputManagerState::new_with_xdg_output::<Self>(display);
 
         Ok(Self {
@@ -55,6 +76,13 @@ impl Aurora {
             seat,
             space: Space::default(),
             popups: PopupManager::default(),
+            windows: Vec::new(),
+            switcher: None,
+            pointer: PointerState::default(),
+            cursor_status: CursorImageStatus::default_named(),
+            dnd_icon: None,
+            suppressed_keys: HashSet::new(),
+            layer_has_focus: false,
         })
     }
 }

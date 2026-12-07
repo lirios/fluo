@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod compositor;
+mod decoration;
 mod foreign_toplevel_list;
 mod layer_shell;
 mod wlr_foreign_toplevel;
@@ -11,11 +12,11 @@ pub(crate) use compositor::ClientState;
 pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;
 
 use smithay::{
-    delegate_data_device, delegate_output, delegate_seat, delegate_shm,
+    delegate_cursor_shape, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
     input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
     reexports::wayland_server::{
         Resource,
-        protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+        protocol::{wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_surface::WlSurface},
     },
     wayland::{
         buffer::BufferHandler,
@@ -28,6 +29,7 @@ use smithay::{
             },
         },
         shm::{ShmHandler, ShmState},
+        tablet_manager::TabletSeatHandler,
     },
 };
 
@@ -52,11 +54,14 @@ impl SeatHandler for Aurora {
         &mut self.seats
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.cursor_status = image;
+    }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
         set_data_device_focus(&self.display, seat, client);
+        self.update_activation(focused);
         self.wlr_toplevel_sync_all();
     }
 }
@@ -71,13 +76,30 @@ impl DataDeviceHandler for Aurora {
     }
 }
 
-impl ClientDndGrabHandler for Aurora {}
+impl ClientDndGrabHandler for Aurora {
+    fn started(
+        &mut self,
+        _source: Option<WlDataSource>,
+        icon: Option<WlSurface>,
+        _seat: Seat<Self>,
+    ) {
+        self.dnd_icon = icon;
+    }
+
+    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+        self.dnd_icon = None;
+    }
+}
 
 impl ServerDndGrabHandler for Aurora {}
 
 impl OutputHandler for Aurora {}
 
+// Required by cursor-shape, which also serves tablet tools
+impl TabletSeatHandler for Aurora {}
+
 delegate_shm!(Aurora);
 delegate_seat!(Aurora);
 delegate_output!(Aurora);
 delegate_data_device!(Aurora);
+delegate_cursor_shape!(Aurora);

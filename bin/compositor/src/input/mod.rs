@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Routing of keyboard, pointer and touch input.
+
+pub(crate) mod grabs;
+mod keyboard;
+mod pointer;
+mod touch;
+
+use smithay::{
+    backend::input::{InputBackend, InputEvent},
+    desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point},
+    wayland::shell::wlr_layer::Layer,
+};
+
+pub(crate) use keyboard::Switcher;
+pub(crate) use pointer::PointerState;
+
+use crate::{
+    state::Aurora,
+    window::{Hit, Window, frame::Part},
+};
+
+/// What is under a point of the output.
+pub(crate) enum Target {
+    Layer(LayerSurface, WlSurface, Point<f64, Logical>),
+    Window(Window, WlSurface, Point<f64, Logical>),
+    Decoration(Window, Part),
+}
+
+impl Target {
+    /// The surface that receives pointer and touch events, and its global location.
+    pub(crate) fn surface(&self) -> Option<(WlSurface, Point<f64, Logical>)> {
+        match self {
+            Target::Layer(_, surface, origin) | Target::Window(_, surface, origin) => {
+                Some((surface.clone(), *origin))
+            }
+            Target::Decoration(..) => None,
+        }
+    }
+}
+
+impl Aurora {
+    /// The window covering the whole output, drawn above the top layer.
+    pub(crate) fn fullscreen_window(&self) -> Option<Window> {
+        self.space
+            .elements()
+            .next_back()
+            .filter(|window| window.is_fullscreen())
+            .cloned()
+    }
+
+    fn layer_target(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Target> {
+        let output = self.space.outputs().next()?;
+        let origin = self.space.output_geometry(output)?.loc;
+        let map = layer_map_for_output(output);
+        // layer_under only checks bounding boxes, and a layer with an open popup has one
+        // that also covers the empty space between them, so check the real hit instead
+        layers.iter().find_map(|layer| {
+            map.layers_on(*layer).rev().find_map(|layer| {
+                let loc = map.layer_geometry(layer)?.loc + origin;
+                let (surface, offset) =
+                    layer.surface_under(location - loc.to_f64(), WindowSurfaceType::ALL)?;
+                Some(Target::Layer(
+                    layer.clone(),
+                    surface,
+                    (loc + offset).to_f64(),
+                ))
+            })
+        })
+    }
+
+    fn window_target(&self, location: Point<f64, Logical>) -> Option<Target> {
+        let (window, origin) = self.space.element_under(location)?;
+        Some(match window.hit(location - origin.to_f64())? {
+            Hit::Surface(surface, offset) => {
+                Target::Window(window.clone(), surface, (origin + offset).to_f64())
+            }
+            Hit::Decoration(part) => Target::Decoration(window.clone(), part),
+        })
+    }
+
+    /// Hit test in the same front to back order the output is rendered in.
+    pub(crate) fn target_at(&self, location: Point<f64, Logical>) -> Option<Target> {
+        let above_windows: &[Layer] = if self.fullscreen_window().is_some() {
+            &[Layer::Overlay]
+        } else {
+            &[Layer::Overlay, Layer::Top]
+        };
+        self.layer_target(location, above_windows)
+            .or_else(|| self.window_target(location))
+            .or_else(|| {
+                self.layer_target(location, &[Layer::Top, Layer::Bottom, Layer::Background])
+            })
+    }
+
+    pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
+        match input {
+            InputEvent::Keyboard { event, .. } => self.keyboard_key::<B>(event),
+            InputEvent::PointerMotionAbsolute { event, .. } => self.pointer_motion::<B>(event),
+            InputEvent::PointerButton { event, .. } => self.pointer_button::<B>(event),
+            InputEvent::PointerAxis { event, .. } => self.pointer_axis::<B>(event),
+            InputEvent::TouchDown { event, .. } => self.touch_down::<B>(event),
+            InputEvent::TouchMotion { event, .. } => self.touch_motion::<B>(event),
+            InputEvent::TouchUp { event, .. } => self.touch_up::<B>(event),
+            InputEvent::TouchFrame { .. } => self.seat.get_touch().unwrap().frame(self),
+            InputEvent::TouchCancel { .. } => self.seat.get_touch().unwrap().cancel(self),
+            _ => {}
+        }
+    }
+}

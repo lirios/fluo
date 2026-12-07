@@ -5,34 +5,35 @@
 //! (such as Quickshell's `ToplevelManager`) use to list and control windows.
 
 use smithay::{
-    desktop::Window,
     output::Output,
     reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
         wayland_protocols_wlr::foreign_toplevel::v1::server::{
             zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
             zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            backend::ClientId, protocol::wl_surface::WlSurface,
+            backend::ClientId,
         },
     },
-    utils::SERIAL_COUNTER,
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+    utils::Rectangle,
 };
 
-use crate::state::Aurora;
+use crate::{
+    state::Aurora,
+    window::{Icon, Layout, Window, WindowId},
+};
 
 const VERSION: u32 = 3;
 
 // Values of zwlr_foreign_toplevel_handle_v1.state
 const STATE_MAXIMIZED: u32 = 0;
+const STATE_MINIMIZED: u32 = 1;
 const STATE_ACTIVATED: u32 = 2;
 const STATE_FULLSCREEN: u32 = 3;
 
 struct Entry {
-    surface: WlSurface,
+    window: WindowId,
     handles: Vec<ZwlrForeignToplevelHandleV1>,
     title: String,
     app_id: String,
@@ -63,10 +64,10 @@ impl WlrForeignToplevelState {
         manager: &ZwlrForeignToplevelManagerV1,
         entry: &mut Entry,
     ) {
-        let Ok(handle) = client.create_resource::<ZwlrForeignToplevelHandleV1, WlSurface, Aurora>(
+        let Ok(handle) = client.create_resource::<ZwlrForeignToplevelHandleV1, WindowId, Aurora>(
             display,
             manager.version(),
-            entry.surface.clone(),
+            entry.window,
         ) else {
             return;
         };
@@ -103,67 +104,29 @@ fn encode(states: &[u32]) -> Vec<u8> {
 }
 
 impl Aurora {
-    fn window_for(&self, surface: &WlSurface) -> Option<Window> {
-        self.space
-            .elements()
-            .find(|window| {
-                window
-                    .toplevel()
-                    .is_some_and(|toplevel| toplevel.wl_surface() == surface)
-            })
-            .cloned()
-    }
-
-    fn wlr_toplevel_snapshot(
-        &self,
-        surface: &WlSurface,
-    ) -> (String, String, Vec<u32>, Vec<Output>) {
-        let (title, app_id) = with_states(surface, |states| {
-            let attributes = states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .unwrap()
-                .lock()
-                .unwrap();
-            (
-                attributes.title.clone().unwrap_or_default(),
-                attributes.app_id.clone().unwrap_or_default(),
-            )
-        });
+    fn wlr_toplevel_snapshot(&self, window: &Window) -> (String, String, Vec<u32>, Vec<Output>) {
         let mut states = Vec::new();
-        if let Some(toplevel) = self.window_for(surface).and_then(|w| w.toplevel().cloned()) {
-            let (maximized, fullscreen) = toplevel.with_pending_state(|state| {
-                (
-                    state.states.contains(XdgState::Maximized),
-                    state.states.contains(XdgState::Fullscreen),
-                )
-            });
-            if maximized {
-                states.push(STATE_MAXIMIZED);
-            }
-            if fullscreen {
-                states.push(STATE_FULLSCREEN);
-            }
+        if window.state().layout == Layout::Maximized {
+            states.push(STATE_MAXIMIZED);
         }
-        let focused = self
-            .seat
-            .get_keyboard()
-            .and_then(|keyboard| keyboard.current_focus());
-        if focused.as_ref() == Some(surface) {
+        if window.state().minimized {
+            states.push(STATE_MINIMIZED);
+        }
+        if window.is_activated() {
             states.push(STATE_ACTIVATED);
         }
-        let outputs = self
-            .window_for(surface)
-            .map(|window| self.space.outputs_for_element(&window))
-            .unwrap_or_default();
-        (title, app_id, states, outputs)
+        if window.is_fullscreen() {
+            states.push(STATE_FULLSCREEN);
+        }
+        let outputs = self.space.outputs_for_element(window);
+        (window.title(), window.app_id(), states, outputs)
     }
 
-    /// Announce a new toplevel to every bound task bar.
-    pub(super) fn wlr_toplevel_new(&mut self, surface: &WlSurface) {
-        let (title, app_id, states, outputs) = self.wlr_toplevel_snapshot(surface);
+    /// Announce a new window to every bound task bar.
+    pub(super) fn wlr_toplevel_new(&mut self, window: &Window) {
+        let (title, app_id, states, outputs) = self.wlr_toplevel_snapshot(window);
         let mut entry = Entry {
-            surface: surface.clone(),
+            window: window.id(),
             handles: Vec::new(),
             title,
             app_id,
@@ -179,23 +142,14 @@ impl Aurora {
         state.entries.push(entry);
     }
 
-    /// Send whatever changed (title, app id, state) for `surface`.
-    pub(super) fn wlr_toplevel_sync(&mut self, surface: &WlSurface) {
-        // Commits also arrive for popups and subsurfaces, which have no toplevel data
-        if !self
-            .wlr_foreign_toplevel
-            .entries
-            .iter()
-            .any(|entry| &entry.surface == surface)
-        {
-            return;
-        }
-        let (title, app_id, states, outputs) = self.wlr_toplevel_snapshot(surface);
+    /// Send whatever changed (title, app id, state) for `window`.
+    pub(crate) fn wlr_toplevel_sync(&mut self, window: &Window) {
+        let (title, app_id, states, outputs) = self.wlr_toplevel_snapshot(window);
         let Some(entry) = self
             .wlr_foreign_toplevel
             .entries
             .iter_mut()
-            .find(|entry| &entry.surface == surface)
+            .find(|entry| entry.window == window.id())
         else {
             return;
         };
@@ -241,59 +195,19 @@ impl Aurora {
         }
     }
 
-    /// Sync every toplevel, used when the keyboard focus moves.
-    pub(super) fn wlr_toplevel_sync_all(&mut self) {
-        let surfaces: Vec<_> = self
-            .wlr_foreign_toplevel
-            .entries
-            .iter()
-            .map(|entry| entry.surface.clone())
-            .collect();
-        for surface in surfaces {
-            self.wlr_toplevel_sync(&surface);
+    /// Sync every window, used when the keyboard focus moves.
+    pub(crate) fn wlr_toplevel_sync_all(&mut self) {
+        for window in self.windows.clone() {
+            self.wlr_toplevel_sync(&window);
         }
     }
 
-    pub(super) fn wlr_toplevel_closed(&mut self, surface: &WlSurface) {
+    pub(super) fn wlr_toplevel_closed(&mut self, window: WindowId) {
         let entries = &mut self.wlr_foreign_toplevel.entries;
-        if let Some(index) = entries.iter().position(|entry| &entry.surface == surface) {
+        if let Some(index) = entries.iter().position(|entry| entry.window == window) {
             let entry = entries.remove(index);
             entry.handles.iter().for_each(|h| h.closed());
         }
-    }
-
-    fn wlr_toplevel_activate(&mut self, surface: &WlSurface) {
-        let Some(window) = self.window_for(surface) else {
-            return;
-        };
-        self.space.raise_element(&window, true);
-        let keyboard = self.seat.get_keyboard().unwrap();
-        keyboard.set_focus(self, Some(surface.clone()), SERIAL_COUNTER.next_serial());
-    }
-
-    fn wlr_toplevel_set_state(&mut self, surface: &WlSurface, state: XdgState, enable: bool) {
-        let Some(toplevel) = self.window_for(surface).and_then(|w| w.toplevel().cloned()) else {
-            return;
-        };
-        let size = self
-            .space
-            .outputs()
-            .next()
-            .and_then(|output| self.space.output_geometry(output))
-            .map(|geometry| geometry.size);
-        toplevel.with_pending_state(|pending| {
-            if enable {
-                pending.states.set(state);
-                pending.size = size;
-            } else {
-                pending.states.unset(state);
-                pending.size = None;
-            }
-        });
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
-        }
-        self.wlr_toplevel_sync(surface);
     }
 }
 
@@ -347,40 +261,58 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Aurora {
     }
 }
 
-impl Dispatch<ZwlrForeignToplevelHandleV1, WlSurface> for Aurora {
+impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Aurora {
     fn request(
         state: &mut Self,
         _client: &Client,
-        _resource: &ZwlrForeignToplevelHandleV1,
+        resource: &ZwlrForeignToplevelHandleV1,
         request: zwlr_foreign_toplevel_handle_v1::Request,
-        surface: &WlSurface,
+        window: &WindowId,
         _display: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
         use zwlr_foreign_toplevel_handle_v1::Request;
+        let Some(window) = state.window_by_id(*window) else {
+            return;
+        };
         match request {
-            Request::Activate { .. } => state.wlr_toplevel_activate(surface),
-            Request::Close => {
-                if let Some(toplevel) = state
-                    .window_for(surface)
-                    .and_then(|w| w.toplevel().cloned())
-                {
-                    toplevel.send_close();
+            Request::Activate { .. } => state.activate_window(&window),
+            Request::Close => state.close_window(&window),
+            Request::SetMaximized => state.set_layout(&window, Layout::Maximized),
+            Request::UnsetMaximized => {
+                if window.state().layout == Layout::Maximized {
+                    state.set_layout(&window, Layout::Floating);
                 }
             }
-            Request::SetMaximized => {
-                state.wlr_toplevel_set_state(surface, XdgState::Maximized, true)
+            Request::SetMinimized => state.minimize_window(&window),
+            Request::UnsetMinimized => {
+                if window.state().minimized {
+                    state.activate_window(&window);
+                }
             }
-            Request::UnsetMaximized => {
-                state.wlr_toplevel_set_state(surface, XdgState::Maximized, false)
+            Request::SetRectangle {
+                surface,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if width < 0 || height < 0 {
+                    resource.post_error(
+                        zwlr_foreign_toplevel_handle_v1::Error::InvalidRectangle,
+                        "negative rectangle size",
+                    );
+                    return;
+                }
+                // An empty rectangle removes the previous one
+                let icon = (width > 0 && height > 0).then(|| Icon {
+                    surface,
+                    rect: Rectangle::new((x, y).into(), (width, height).into()),
+                });
+                window.update_state(|state| state.icon = icon);
             }
-            Request::SetFullscreen { .. } => {
-                state.wlr_toplevel_set_state(surface, XdgState::Fullscreen, true)
-            }
-            Request::UnsetFullscreen => {
-                state.wlr_toplevel_set_state(surface, XdgState::Fullscreen, false)
-            }
-            // Minimizing is not supported by the compositor yet
+            Request::SetFullscreen { .. } => state.set_fullscreen(&window, true),
+            Request::UnsetFullscreen => state.set_fullscreen(&window, false),
             _ => {}
         }
     }
@@ -389,13 +321,13 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlSurface> for Aurora {
         state: &mut Self,
         _client: ClientId,
         resource: &ZwlrForeignToplevelHandleV1,
-        surface: &WlSurface,
+        window: &WindowId,
     ) {
         if let Some(entry) = state
             .wlr_foreign_toplevel
             .entries
             .iter_mut()
-            .find(|entry| &entry.surface == surface)
+            .find(|entry| entry.window == *window)
         {
             entry.handles.retain(|handle| handle != resource);
         }

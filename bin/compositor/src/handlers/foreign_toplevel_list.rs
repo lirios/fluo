@@ -3,16 +3,10 @@
 
 use smithay::{
     delegate_foreign_toplevel_list,
-    wayland::{
-        compositor::with_states,
-        foreign_toplevel_list::{
-            ForeignToplevelHandle, ForeignToplevelListHandler, ForeignToplevelListState,
-        },
-        shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
-    },
+    wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState},
 };
 
-use crate::state::Aurora;
+use crate::{state::Aurora, window::Window};
 
 impl ForeignToplevelListHandler for Aurora {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
@@ -21,56 +15,29 @@ impl ForeignToplevelListHandler for Aurora {
 }
 
 impl Aurora {
-    /// Announce a new toplevel to `ext-foreign-toplevel-list` clients and
-    /// attach the handle to the surface so it can be found later.
-    pub(super) fn foreign_toplevel_new(&mut self, surface: &ToplevelSurface) {
-        let (title, app_id) = toplevel_info(surface);
+    /// Announce a new window to `ext-foreign-toplevel-list` clients.
+    pub(super) fn foreign_toplevel_new(&mut self, window: &Window) {
         let handle = self
             .foreign_toplevel_list
-            .new_toplevel::<Self>(title, app_id);
-        with_states(surface.wl_surface(), |states| {
-            states.data_map.insert_if_missing_threadsafe(|| handle);
-        });
+            .new_toplevel::<Self>(window.title(), window.app_id());
+        window.update_state(|state| state.listing = Some(handle));
     }
 
-    /// Propagate title and app id changes of a toplevel.
-    pub(super) fn foreign_toplevel_update(&mut self, surface: &ToplevelSurface) {
-        let Some(handle) = foreign_handle(surface) else {
-            return;
-        };
-        let (title, app_id) = toplevel_info(surface);
-        handle.send_title(&title);
-        handle.send_app_id(&app_id);
-        handle.send_done();
+    /// Propagate title and app id changes of a window.
+    pub(super) fn foreign_toplevel_update(&mut self, window: &Window) {
+        if let Some(handle) = &window.state().listing {
+            handle.send_title(&window.title());
+            handle.send_app_id(&window.app_id());
+            handle.send_done();
+        }
     }
 
-    /// Tell clients the toplevel is gone.
-    pub(super) fn foreign_toplevel_close(&mut self, surface: &ToplevelSurface) {
-        if let Some(handle) = foreign_handle(surface) {
+    /// Tell clients the window is gone.
+    pub(super) fn foreign_toplevel_close(&mut self, window: &Window) {
+        if let Some(handle) = window.update_state(|state| state.listing.take()) {
             handle.send_closed();
         }
     }
-}
-
-fn foreign_handle(surface: &ToplevelSurface) -> Option<ForeignToplevelHandle> {
-    with_states(surface.wl_surface(), |states| {
-        states.data_map.get::<ForeignToplevelHandle>().cloned()
-    })
-}
-
-fn toplevel_info(surface: &ToplevelSurface) -> (String, String) {
-    with_states(surface.wl_surface(), |states| {
-        let attributes = states
-            .data_map
-            .get::<XdgToplevelSurfaceData>()
-            .unwrap()
-            .lock()
-            .unwrap();
-        (
-            attributes.title.clone().unwrap_or_default(),
-            attributes.app_id.clone().unwrap_or_default(),
-        )
-    })
 }
 
 delegate_foreign_toplevel_list!(Aurora);

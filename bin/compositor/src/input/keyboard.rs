@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Keyboard events and window management shortcuts.
+
+use smithay::{
+    backend::input::{Event, InputBackend, KeyState, KeyboardKeyEvent},
+    input::keyboard::{FilterResult, Keycode, Keysym, ModifiersState},
+    utils::SERIAL_COUNTER,
+};
+
+use crate::{
+    state::Aurora,
+    window::{Layout, Window},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    SwitchWindow { backwards: bool },
+    Close,
+    ToggleMaximized,
+    ToggleFullscreen,
+    Minimize,
+    Restore,
+    TileLeft,
+    TileRight,
+}
+
+/// An in-progress window switch, which lasts while the modifier is held.
+pub(crate) struct Switcher {
+    /// Windows from the most to the least recently used.
+    windows: Vec<Window>,
+    selected: usize,
+    /// Windows restored only to preview the selected one.
+    previewed: Vec<Window>,
+}
+
+fn shortcut(modifiers: &ModifiersState, key: Keysym) -> Option<Action> {
+    let backwards = modifiers.shift;
+    if modifiers.ctrl {
+        return None;
+    }
+    if modifiers.alt && !modifiers.logo {
+        return match key {
+            Keysym::Tab => Some(Action::SwitchWindow { backwards }),
+            Keysym::F4 => Some(Action::Close),
+            _ => None,
+        };
+    }
+    if modifiers.logo && !modifiers.alt {
+        return match key {
+            Keysym::Tab => Some(Action::SwitchWindow { backwards }),
+            Keysym::q => Some(Action::Close),
+            Keysym::f => Some(Action::ToggleFullscreen),
+            Keysym::m => Some(Action::ToggleMaximized),
+            Keysym::h => Some(Action::Minimize),
+            Keysym::Up => Some(Action::ToggleMaximized),
+            Keysym::Down => Some(Action::Restore),
+            Keysym::Left => Some(Action::TileLeft),
+            Keysym::Right => Some(Action::TileRight),
+            _ => None,
+        };
+    }
+    None
+}
+
+impl Aurora {
+    pub(super) fn keyboard_key<B: InputBackend>(&mut self, event: B::KeyboardKeyEvent) {
+        self.key(event.key_code(), event.state(), event.time_msec());
+    }
+
+    fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        let action = keyboard.input::<Option<Action>, _>(
+            self,
+            code,
+            state,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            |aurora, modifiers, handle| {
+                // A client must not see the release of a key whose press it never got
+                if state == KeyState::Released {
+                    return match aurora.suppressed_keys.remove(&code) {
+                        true => FilterResult::Intercept(None),
+                        false => FilterResult::Forward,
+                    };
+                }
+                // Exclusive layer surfaces, such as launchers, get every key
+                if aurora.layer_has_focus {
+                    return FilterResult::Forward;
+                }
+                match handle
+                    .raw_latin_sym_or_raw_current_sym()
+                    .and_then(|key| shortcut(modifiers, key))
+                {
+                    Some(action) => {
+                        aurora.suppressed_keys.insert(code);
+                        FilterResult::Intercept(Some(action))
+                    }
+                    None => FilterResult::Forward,
+                }
+            },
+        );
+        if let Some(action) = action.flatten() {
+            self.perform(action);
+        }
+
+        let modifiers = keyboard.modifier_state();
+        if !modifiers.alt && !modifiers.logo {
+            self.finish_switch();
+        }
+    }
+
+    /// Release every held key, because the releases go elsewhere once the nested
+    /// window loses focus.
+    pub(crate) fn release_all_keys(&mut self, time: u32) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        for code in keyboard.pressed_keys() {
+            self.key(code, KeyState::Released, time);
+        }
+        self.finish_switch();
+    }
+
+    fn perform(&mut self, action: Action) {
+        if let Action::SwitchWindow { backwards } = action {
+            self.switch_window(backwards);
+            return;
+        }
+        let Some(window) = self.active_window() else {
+            return;
+        };
+        match action {
+            Action::SwitchWindow { .. } => {}
+            Action::Close => self.close_window(&window),
+            Action::ToggleMaximized => self.toggle_maximized(&window),
+            Action::ToggleFullscreen => {
+                let fullscreen = !window.is_fullscreen();
+                self.set_fullscreen(&window, fullscreen);
+            }
+            Action::Minimize => self.minimize_window(&window),
+            Action::Restore => {
+                if window.is_fullscreen() {
+                    self.set_fullscreen(&window, false);
+                } else if window.state().layout != Layout::Floating {
+                    self.set_layout(&window, Layout::Floating);
+                } else {
+                    self.minimize_window(&window);
+                }
+            }
+            Action::TileLeft => self.set_layout(&window, Layout::TiledLeft),
+            Action::TileRight => self.set_layout(&window, Layout::TiledRight),
+        }
+    }
+
+    fn switch_window(&mut self, backwards: bool) {
+        let mut switcher = match self.switcher.take() {
+            Some(switcher) => switcher,
+            None => Switcher {
+                windows: self
+                    .windows
+                    .iter()
+                    .rev()
+                    .filter(|window| window.state().mapped)
+                    .cloned()
+                    .collect(),
+                selected: 0,
+                previewed: Vec::new(),
+            },
+        };
+        let count = switcher.windows.len();
+        if count == 0 {
+            return;
+        }
+        // With nothing focused the most recently used window comes first
+        let from_nothing = self.active_window().is_none();
+        switcher.selected = if from_nothing {
+            0
+        } else if backwards {
+            (switcher.selected + count - 1) % count
+        } else {
+            (switcher.selected + 1) % count
+        };
+        // Passing over a minimized window leaves it minimized
+        for previewed in std::mem::take(&mut switcher.previewed) {
+            self.hide_window(&previewed);
+        }
+        let window = switcher.windows[switcher.selected].clone();
+        switcher.previewed = self.show_window(&window);
+        self.switcher = Some(switcher);
+    }
+
+    fn finish_switch(&mut self) {
+        if let Some(switcher) = self.switcher.take() {
+            if let Some(window) = switcher.windows.get(switcher.selected) {
+                self.activate_window(window);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modifiers(alt: bool, logo: bool, shift: bool) -> ModifiersState {
+        ModifiersState {
+            alt,
+            logo,
+            shift,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn alt_tab_switches_in_both_directions() {
+        for shift in [false, true] {
+            assert_eq!(
+                shortcut(&modifiers(true, false, shift), Keysym::Tab),
+                Some(Action::SwitchWindow { backwards: shift })
+            );
+        }
+    }
+
+    #[test]
+    fn plain_keys_reach_clients() {
+        for key in [Keysym::Tab, Keysym::q, Keysym::F4, Keysym::Left] {
+            assert_eq!(shortcut(&modifiers(false, false, false), key), None);
+        }
+        assert_eq!(shortcut(&modifiers(true, false, false), Keysym::q), None);
+    }
+
+    #[test]
+    fn control_combinations_reach_clients() {
+        let mut held = modifiers(true, false, false);
+        held.ctrl = true;
+        assert_eq!(shortcut(&held, Keysym::Tab), None);
+    }
+}

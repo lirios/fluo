@@ -43,8 +43,9 @@ impl CompositorHandler for Aurora {
         }
 
         self.commit_toplevel(surface);
-        self.commit_layer_surface(surface);
+        // Popups are tracked first so that their window is found
         self.commit_popup(surface);
+        self.commit_layer_surface(surface);
     }
 }
 

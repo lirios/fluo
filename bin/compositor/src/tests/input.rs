@@ -1,0 +1,145 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! An input backend that produces whatever events a test asks for.
+
+use smithay::backend::input::{
+    AbsolutePositionEvent, ButtonState, Device, DeviceCapability, Event, InputBackend, KeyState,
+    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, UnusedEvent,
+};
+
+pub(super) struct Backend;
+
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct TestDevice;
+
+impl Device for TestDevice {
+    fn id(&self) -> String {
+        "test".into()
+    }
+
+    fn name(&self) -> String {
+        "test".into()
+    }
+
+    fn has_capability(&self, _capability: DeviceCapability) -> bool {
+        true
+    }
+
+    fn usb_id(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    fn syspath(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+macro_rules! event {
+    ($name:ident) => {
+        impl Event<Backend> for $name {
+            fn time(&self) -> u64 {
+                self.time as u64 * 1000
+            }
+
+            fn device(&self) -> TestDevice {
+                TestDevice
+            }
+        }
+    };
+}
+
+pub(super) struct Key {
+    pub(super) code: u32,
+    pub(super) state: KeyState,
+    pub(super) time: u32,
+}
+event!(Key);
+
+impl KeyboardKeyEvent<Backend> for Key {
+    fn key_code(&self) -> Keycode {
+        // XKB key codes are offset from Linux ones
+        (self.code + 8).into()
+    }
+
+    fn state(&self) -> KeyState {
+        self.state
+    }
+
+    fn count(&self) -> u32 {
+        1
+    }
+}
+
+pub(super) struct Button {
+    pub(super) code: u32,
+    pub(super) state: ButtonState,
+    pub(super) time: u32,
+}
+event!(Button);
+
+impl PointerButtonEvent<Backend> for Button {
+    fn button_code(&self) -> u32 {
+        self.code
+    }
+
+    fn state(&self) -> ButtonState {
+        self.state
+    }
+}
+
+/// Position in output coordinates.
+pub(super) struct Motion {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) time: u32,
+}
+event!(Motion);
+
+impl AbsolutePositionEvent<Backend> for Motion {
+    fn x(&self) -> f64 {
+        self.x
+    }
+
+    fn y(&self) -> f64 {
+        self.y
+    }
+
+    fn x_transformed(&self, _width: i32) -> f64 {
+        self.x
+    }
+
+    fn y_transformed(&self, _height: i32) -> f64 {
+        self.y
+    }
+}
+
+impl PointerMotionAbsoluteEvent<Backend> for Motion {}
+
+impl InputBackend for Backend {
+    type Device = TestDevice;
+    type KeyboardKeyEvent = Key;
+    type PointerAxisEvent = UnusedEvent;
+    type PointerButtonEvent = Button;
+    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionAbsoluteEvent = Motion;
+    type GestureSwipeBeginEvent = UnusedEvent;
+    type GestureSwipeUpdateEvent = UnusedEvent;
+    type GestureSwipeEndEvent = UnusedEvent;
+    type GesturePinchBeginEvent = UnusedEvent;
+    type GesturePinchUpdateEvent = UnusedEvent;
+    type GesturePinchEndEvent = UnusedEvent;
+    type GestureHoldBeginEvent = UnusedEvent;
+    type GestureHoldEndEvent = UnusedEvent;
+    type TouchDownEvent = UnusedEvent;
+    type TouchUpEvent = UnusedEvent;
+    type TouchMotionEvent = UnusedEvent;
+    type TouchCancelEvent = UnusedEvent;
+    type TouchFrameEvent = UnusedEvent;
+    type TabletToolAxisEvent = UnusedEvent;
+    type TabletToolProximityEvent = UnusedEvent;
+    type TabletToolTipEvent = UnusedEvent;
+    type TabletToolButtonEvent = UnusedEvent;
+    type SwitchToggleEvent = UnusedEvent;
+    type SpecialEvent = ();
+}

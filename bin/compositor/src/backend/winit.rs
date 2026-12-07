@@ -5,16 +5,14 @@ use std::{error::Error, time::Instant};
 
 use smithay::{
     backend::{
-        renderer::{
-            damage::OutputDamageTracker, element::surface::WaylandSurfaceRenderElement,
-            gles::GlesRenderer,
-        },
+        renderer::{damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     desktop::layer_map_for_output,
+    input::pointer::{CursorIcon, CursorImageStatus},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{calloop::EventLoop, wayland_server::Display},
-    utils::Transform,
+    utils::{IsAlive, Transform},
 };
 
 use crate::{
@@ -71,10 +69,17 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
             output.change_current_state(Some(mode), None, None, None);
             output.set_preferred(mode);
             layer_map_for_output(&output).arrange();
+            runtime.aurora.rearrange_windows();
             runtime.redraw = true;
         }
         WinitEvent::Input(event) => {
             runtime.aurora.process_input(event);
+            runtime.redraw = true;
+        }
+        WinitEvent::Focus(false) => {
+            runtime
+                .aurora
+                .release_all_keys(start.elapsed().as_millis() as u32);
             runtime.redraw = true;
         }
         WinitEvent::Redraw if runtime.error.is_none() => {
@@ -112,27 +117,39 @@ fn render(
     let state = &mut runtime.aurora;
     state.space.refresh();
     state.popups.cleanup();
+    state.refresh_pointer_focus(start.elapsed().as_millis() as u32);
     {
         let (renderer, mut framebuffer) = backend.bind()?;
-        smithay::desktop::space::render_output::<_, WaylandSurfaceRenderElement<GlesRenderer>, _, _>(
-            output,
+        let elements = state.output_elements(renderer, output);
+        damage.render_output(
             renderer,
             &mut framebuffer,
-            1.0,
             0,
-            [&state.space],
-            &[],
-            damage,
+            &elements,
             [0.08, 0.09, 0.13, 1.0],
         )?;
     }
     backend.submit(None)?;
-
-    for window in state.space.elements() {
-        window.send_frame(output, start.elapsed(), None, |_, _| Some(output.clone()));
-    }
-    for layer in layer_map_for_output(output).layers() {
-        layer.send_frame(output, start.elapsed(), None, |_, _| Some(output.clone()));
-    }
+    update_cursor(backend, state);
+    state.send_frames(output, start.elapsed());
+    // Nothing else may ask for the next frame of an animation
+    runtime.redraw |= state.is_animating();
     Ok(())
+}
+
+/// Show named cursors with the host's cursor. Cursor surfaces are drawn by Fluo.
+fn update_cursor(backend: &GraphicsBackend, state: &Aurora) {
+    let icon = match (state.pointer.cursor, &state.cursor_status) {
+        (Some(icon), _) => Some(icon),
+        (None, CursorImageStatus::Named(icon)) => Some(*icon),
+        (None, CursorImageStatus::Surface(surface)) if !surface.alive() => {
+            Some(CursorIcon::Default)
+        }
+        (None, CursorImageStatus::Surface(_) | CursorImageStatus::Hidden) => None,
+    };
+    let window = backend.window();
+    window.set_cursor_visible(icon.is_some());
+    if let Some(icon) = icon {
+        window.set_cursor(icon);
+    }
 }

@@ -10,6 +10,8 @@ Open the repository in VS Code with the **Dev Containers** extension and run
 **Dev Containers: Reopen in Container**. The Fedora Rawhide image provides
 Qt 6.12 or newer, Quickshell, and the Rust and C++ toolchains. VS Code installs
 rust-analyzer, C/C++, CMake Tools, and Qt QML inside the container.
+Outside the container, the compositor also needs the Pango and Cairo
+development packages.
 
 Build Fluo from the integrated terminal:
 
@@ -147,7 +149,7 @@ cargo run -p xdg-desktop-portal-fluo
 
 | Directory | Component |
 | --- | --- |
-| `bin/compositor/` | Smithay compositor with a nested winit backend, xdg-shell windows, wlr-layer-shell surfaces, and pointer and keyboard input. |
+| `bin/compositor/` | Smithay compositor with a nested winit backend, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
 | `shell/` | Quickshell QML shell. |
@@ -160,6 +162,30 @@ The root `Cargo.toml` defines the Rust workspace. The root `CMakeLists.txt`
 coordinates building and installing the Rust binaries, shell, and wallpapers.
 
 ## Architecture
+
+### Windows and decorations
+
+Fluo asks clients that support `xdg-decoration` to leave decorations to the
+compositor, and draws a Material Design 3 titlebar for them. Clients that ask
+for their own decorations, or do not support the protocol, draw their own.
+The `Window` type in `bin/compositor/src/window/` hides the difference from
+the rest of the compositor; `surface.rs` there holds everything that depends on
+the client's protocol.
+
+| Input | Action |
+| --- | --- |
+| Alt+Tab or Super+Tab (with Shift to go back) | Switch windows |
+| Alt+F4 or Super+Q | Close |
+| Super+Up or Super+M | Maximize or restore |
+| Super+Down | Leave fullscreen, restore, or minimize |
+| Super+Left, Super+Right | Tile to half the screen |
+| Super+F | Fullscreen |
+| Super+H | Minimize |
+| Super+left drag, Super+right drag | Move, resize |
+| Double click on a titlebar | Maximize or restore |
+
+When Fluo runs nested, the host desktop may keep some of these shortcuts for
+itself.
 
 ### Shell and portal design
 

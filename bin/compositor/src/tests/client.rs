@@ -1,0 +1,369 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A minimal Wayland client that records what the compositor tells it.
+
+use std::{
+    fs::File,
+    os::{fd::AsFd, unix::net::UnixStream},
+};
+
+use wayland_client::{
+    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_pointer,
+        wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm, wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols::xdg::{
+    decoration::zv1::client::{
+        zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+        zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
+    },
+    shell::client::{
+        xdg_surface::{self, XdgSurface},
+        xdg_toplevel::{self, XdgToplevel},
+        xdg_wm_base::XdgWmBase,
+    },
+};
+use wayland_protocols_wlr::{
+    foreign_toplevel::v1::client::{
+        zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
+        zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+    },
+    layer_shell::v1::client::{
+        zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
+        zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
+    },
+};
+
+/// The latest configuration of one toplevel.
+#[derive(Default)]
+pub(super) struct Toplevel {
+    pub(super) size: (i32, i32),
+    pub(super) states: Vec<xdg_toplevel::State>,
+    pub(super) mode: Option<zxdg_toplevel_decoration_v1::Mode>,
+    pub(super) serial: Option<u32>,
+    pub(super) closed: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Recorded {
+    pub(super) toplevels: Vec<Toplevel>,
+    pub(super) keys: Vec<u32>,
+    /// Task bar handles, in the order the windows were created.
+    pub(super) handles: Vec<ZwlrForeignToplevelHandleV1>,
+    pub(super) button_serial: Option<u32>,
+    pub(super) synced: bool,
+}
+
+pub(super) struct Surface {
+    pub(super) surface: WlSurface,
+    pub(super) xdg: XdgSurface,
+    pub(super) toplevel: XdgToplevel,
+    pub(super) decoration: Option<ZxdgToplevelDecorationV1>,
+}
+
+pub(super) struct Client {
+    pub(super) connection: Connection,
+    pub(super) queue: Option<EventQueue<Recorded>>,
+    pub(super) recorded: Recorded,
+    pub(super) seat: Option<WlSeat>,
+    globals: Option<Globals>,
+    list: Option<GlobalList>,
+}
+
+struct Globals {
+    compositor: WlCompositor,
+    shm: wl_shm::WlShm,
+    wm_base: XdgWmBase,
+    decorations: ZxdgDecorationManagerV1,
+    layer_shell: ZwlrLayerShellV1,
+}
+
+impl Client {
+    pub(super) fn new(socket: UnixStream) -> Self {
+        Self {
+            connection: Connection::from_socket(socket).unwrap(),
+            queue: None,
+            recorded: Recorded::default(),
+            seat: None,
+            globals: None,
+            list: None,
+        }
+    }
+
+    /// Bind the globals. The server must be dispatched while this runs.
+    pub(super) fn bind(&mut self) {
+        let (list, queue) = registry_queue_init::<Recorded>(&self.connection).unwrap();
+        let qh = queue.handle();
+        let seat: WlSeat = list.bind(&qh, 1..=7, ()).unwrap();
+        seat.get_keyboard(&qh, ());
+        seat.get_pointer(&qh, ());
+        self.seat = Some(seat);
+        self.globals = Some(Globals {
+            compositor: list.bind(&qh, 1..=5, ()).unwrap(),
+            shm: list.bind(&qh, 1..=1, ()).unwrap(),
+            wm_base: list.bind(&qh, 1..=5, ()).unwrap(),
+            decorations: list.bind(&qh, 1..=1, ()).unwrap(),
+            layer_shell: list.bind(&qh, 1..=4, ()).unwrap(),
+        });
+        self.queue = Some(queue);
+        self.list = Some(list);
+    }
+
+    fn globals(&self) -> &Globals {
+        self.globals.as_ref().unwrap()
+    }
+
+    fn qh(&self) -> QueueHandle<Recorded> {
+        self.queue.as_ref().unwrap().handle()
+    }
+
+    pub(super) fn buffer(&self, width: i32, height: i32) -> WlBuffer {
+        let path = std::env::temp_dir().join(format!(
+            "fluo-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let bytes = width * height * 4;
+        file.set_len(bytes as u64).unwrap();
+        let pool = self
+            .globals()
+            .shm
+            .create_pool(file.as_fd(), bytes, &self.qh(), ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            &self.qh(),
+            (),
+        );
+        pool.destroy();
+        buffer
+    }
+
+    /// Create a toplevel and do its initial commit.
+    pub(super) fn toplevel(&mut self, server_decorations: bool) -> Surface {
+        let index = self.recorded.toplevels.len();
+        self.recorded.toplevels.push(Toplevel::default());
+        let qh = self.qh();
+        let globals = self.globals();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let xdg = globals.wm_base.get_xdg_surface(&surface, &qh, index);
+        let toplevel = xdg.get_toplevel(&qh, index);
+        let decoration = server_decorations.then(|| {
+            globals
+                .decorations
+                .get_toplevel_decoration(&toplevel, &qh, index)
+        });
+        toplevel.set_title(format!("Window {index}"));
+        surface.commit();
+        Surface {
+            surface,
+            xdg,
+            toplevel,
+            decoration,
+        }
+    }
+
+    /// Start listing windows, like a task bar does.
+    pub(super) fn watch_toplevels(&self) {
+        let list = self.list.as_ref().unwrap();
+        let _: ZwlrForeignToplevelManagerV1 = list.bind(&self.qh(), 1..=3, ()).unwrap();
+    }
+
+    /// A panel reserving `height` pixels at the bottom of the output.
+    pub(super) fn panel(&self, height: i32) -> (WlSurface, ZwlrLayerSurfaceV1) {
+        let qh = self.qh();
+        let globals = self.globals();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let layer = globals.layer_shell.get_layer_surface(
+            &surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Top,
+            "panel".into(),
+            &qh,
+            (),
+        );
+        use zwlr_layer_surface_v1::Anchor;
+        layer.set_anchor(Anchor::Bottom | Anchor::Left | Anchor::Right);
+        layer.set_size(0, height as u32);
+        layer.set_exclusive_zone(height);
+        surface.commit();
+        (surface, layer)
+    }
+}
+
+impl Dispatch<XdgSurface, usize> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &XdgSurface,
+        event: xdg_surface::Event,
+        index: &usize,
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            state.toplevels[*index].serial = Some(serial);
+        }
+    }
+}
+
+impl Dispatch<XdgToplevel, usize> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &XdgToplevel,
+        event: xdg_toplevel::Event,
+        index: &usize,
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        let toplevel = &mut state.toplevels[*index];
+        match event {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                toplevel.size = (width, height);
+                toplevel.states = states
+                    .chunks_exact(4)
+                    .filter_map(|bytes| {
+                        let value = u32::from_ne_bytes(bytes.try_into().unwrap());
+                        xdg_toplevel::State::try_from(value).ok()
+                    })
+                    .collect();
+            }
+            xdg_toplevel::Event::Close => toplevel.closed = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZxdgToplevelDecorationV1, usize> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZxdgToplevelDecorationV1,
+        event: zxdg_toplevel_decoration_v1::Event,
+        index: &usize,
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
+            state.toplevels[*index].mode = mode.into_result().ok();
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key { key, .. } = event {
+            state.keys.push(key);
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Button { serial, .. } = event {
+            state.button_serial = Some(serial);
+        }
+    }
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for Recorded {
+    fn event(
+        _state: &mut Self,
+        proxy: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            proxy.ack_configure(serial);
+        }
+    }
+}
+
+impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrForeignToplevelManagerV1,
+        event: zwlr_foreign_toplevel_manager_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } = event {
+            state.handles.push(toplevel);
+        }
+    }
+
+    wayland_client::event_created_child!(Recorded, ZwlrForeignToplevelManagerV1, [
+        zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
+    ]);
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_callback::WlCallback,
+        _event: wl_callback::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        state.synced = true;
+    }
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for Recorded {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlRegistry,
+        _event: <WlRegistry as wayland_client::Proxy>::Event,
+        _data: &GlobalListContents,
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(Recorded: ignore WlCompositor);
+delegate_noop!(Recorded: ignore WlSurface);
+delegate_noop!(Recorded: ignore WlSeat);
+delegate_noop!(Recorded: ignore wl_shm::WlShm);
+delegate_noop!(Recorded: ignore WlShmPool);
+delegate_noop!(Recorded: ignore WlBuffer);
+delegate_noop!(Recorded: ignore XdgWmBase);
+delegate_noop!(Recorded: ignore ZxdgDecorationManagerV1);
+delegate_noop!(Recorded: ignore ZwlrLayerShellV1);
+delegate_noop!(Recorded: ignore ZwlrForeignToplevelHandleV1);

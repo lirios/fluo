@@ -3,46 +3,51 @@
 
 use smithay::{
     delegate_xdg_shell,
-    desktop::{PopupKind, Window},
-    reexports::wayland_server::protocol::{wl_seat::WlSeat, wl_surface::WlSurface},
-    utils::Serial,
+    desktop::{
+        PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, WindowSurfaceType,
+        find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
+    },
+    input::{
+        Seat,
+        pointer::{Focus, GrabStartData},
+    },
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
+        wayland_server::{
+            Resource,
+            protocol::{wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
+        },
+    },
+    utils::{Point, Serial},
     wayland::{
-        compositor::{get_parent, with_states},
+        compositor::get_parent,
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-            XdgToplevelSurfaceData,
         },
     },
 };
 
-use crate::state::Aurora;
+use crate::{
+    state::Aurora,
+    window::{Layout, Window, frame::Edges},
+};
 
 impl Aurora {
     pub(super) fn commit_toplevel(&mut self, surface: &WlSurface) {
-        self.wlr_toplevel_sync(surface);
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        if let Some(window) = self.space.elements().find(|window| {
-            window
-                .toplevel()
-                .is_some_and(|toplevel| toplevel.wl_surface() == &root)
-        }) {
+        if let Some(window) = self.window_for(&root) {
             window.on_commit();
             if &root == surface {
-                let configured = with_states(surface, |states| {
-                    states
-                        .data_map
-                        .get::<XdgToplevelSurfaceData>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .initial_configure_sent
-                });
-                if !configured {
-                    window.toplevel().unwrap().send_configure();
+                match window.toplevel() {
+                    Some(toplevel) if !toplevel.is_initial_configure_sent() => {
+                        toplevel.send_configure();
+                    }
+                    _ => self.window_commit(&window),
                 }
+                self.wlr_toplevel_sync(&window);
             }
         }
     }
@@ -57,6 +62,72 @@ impl Aurora {
             }
         }
     }
+
+    /// Flip, slide or shrink a popup so that it stays on the output.
+    pub(super) fn unconstrain_popup(&mut self, popup: &PopupSurface) {
+        let kind = PopupKind::Xdg(popup.clone());
+        let Ok(root) = find_popup_root_surface(&kind) else {
+            return;
+        };
+        let Some(mut target) = self.output_geometry() else {
+            return;
+        };
+        // Where the geometry of the popup's root surface is on the output
+        let origin = if let Some(window) = self.window_for(&root) {
+            self.space.element_geometry(&window).map(|geometry| {
+                let insets = window.insets();
+                geometry.loc + Point::from((insets.side, insets.top))
+            })
+        } else {
+            self.space.outputs().next().and_then(|output| {
+                let map = layer_map_for_output(output);
+                let layer = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)?;
+                Some(map.layer_geometry(layer)?.loc + target.loc)
+            })
+        };
+        let Some(origin) = origin else {
+            return;
+        };
+        target.loc -= origin + get_popup_toplevel_coords(&kind);
+        popup.with_pending_state(|state| {
+            state.geometry = state.positioner.get_unconstrained_geometry(target);
+        });
+    }
+
+    /// The window to move or resize for a client request, if `serial` is the press
+    /// of a button that is still held on that window.
+    fn grab_request(
+        &self,
+        surface: &ToplevelSurface,
+        seat: &WlSeat,
+        serial: Serial,
+    ) -> Option<(Window, GrabStartData<Self>)> {
+        let seat = Seat::<Self>::from_resource(seat)?;
+        let pointer = seat.get_pointer()?;
+        if !pointer.has_grab(serial) {
+            return None;
+        }
+        let start = pointer.grab_start_data()?;
+        let (focus, _) = start.focus.as_ref()?;
+        if !focus.id().same_client_as(&surface.wl_surface().id()) {
+            return None;
+        }
+        Some((self.window_for(surface.wl_surface())?, start))
+    }
+
+    fn toplevel_info_changed(&mut self, surface: &ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.foreign_toplevel_update(&window);
+            self.wlr_toplevel_sync(&window);
+        }
+    }
+
+    /// Reply to a state request, which the protocol requires even if nothing changed.
+    fn answer_request(&mut self, surface: &ToplevelSurface) {
+        if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
+    }
 }
 
 impl XdgShellHandler for Aurora {
@@ -65,29 +136,97 @@ impl XdgShellHandler for Aurora {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.foreign_toplevel_new(&surface);
-        self.wlr_toplevel_new(surface.wl_surface());
-        let offset = 24 + (self.space.elements().count() % 8) as i32 * 28;
-        self.space
-            .map_element(Window::new_wayland_window(surface), (offset, offset), true);
+        let window = Window::new(surface);
+        // Mapped once it has a buffer; until then it is the least recently used
+        self.windows.insert(0, window.clone());
+        self.foreign_toplevel_new(&window);
+        self.wlr_toplevel_new(&window);
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {
-        self.foreign_toplevel_update(&surface);
-        self.wlr_toplevel_sync(surface.wl_surface());
+        self.toplevel_info_changed(&surface);
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
-        self.foreign_toplevel_update(&surface);
-        self.wlr_toplevel_sync(surface.wl_surface());
+        self.toplevel_info_changed(&surface);
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.foreign_toplevel_close(&surface);
-        self.wlr_toplevel_closed(surface.wl_surface());
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.foreign_toplevel_close(&window);
+            self.wlr_toplevel_closed(window.id());
+            self.remove_window(&window);
+        }
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+    fn move_request(&mut self, surface: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        if let Some((window, start)) = self.grab_request(&surface, &seat, serial) {
+            self.start_move(&window, start, serial);
+        }
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: WlSeat,
+        serial: Serial,
+        edges: ResizeEdge,
+    ) {
+        use ResizeEdge::{Bottom, BottomLeft, BottomRight, Left, Right, Top, TopLeft, TopRight};
+        let edges = Edges {
+            top: matches!(edges, Top | TopLeft | TopRight),
+            bottom: matches!(edges, Bottom | BottomLeft | BottomRight),
+            left: matches!(edges, Left | TopLeft | BottomLeft),
+            right: matches!(edges, Right | TopRight | BottomRight),
+        };
+        if let Some((window, start)) = self.grab_request(&surface, &seat, serial) {
+            self.start_resize(&window, edges, start, serial);
+        }
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_layout(&window, Layout::Maximized);
+        }
+        self.answer_request(&surface);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            if window.state().layout == Layout::Maximized {
+                self.set_layout(&window, Layout::Floating);
+            }
+        }
+        self.answer_request(&surface);
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_fullscreen(&window, true);
+        }
+        self.answer_request(&surface);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_fullscreen(&window, false);
+        }
+        self.answer_request(&surface);
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.minimize_window(&window);
+        }
+    }
+
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+            state.positioner = positioner;
+        });
+        // Popups of layer surfaces get their parent later and are handled there
+        self.unconstrain_popup(&surface);
         if let Err(error) = self.popups.track_popup(PopupKind::Xdg(surface)) {
             eprintln!("Could not track popup: {error}");
         }
@@ -103,10 +242,43 @@ impl XdgShellHandler for Aurora {
             state.geometry = positioner.get_geometry();
             state.positioner = positioner;
         });
+        self.unconstrain_popup(&surface);
         surface.send_repositioned(token);
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+            return;
+        };
+        let kind = PopupKind::Xdg(surface);
+        let Ok(root) = find_popup_root_surface(&kind) else {
+            return;
+        };
+        if self.window_for(&root).is_none() && !self.is_layer_surface(&root) {
+            return;
+        }
+        let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
+            return;
+        };
+
+        let previous = grab.previous_serial().unwrap_or(serial);
+        if let Some(keyboard) = seat.get_keyboard() {
+            if keyboard.is_grabbed() && !(keyboard.has_grab(serial) || keyboard.has_grab(previous))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            keyboard.set_focus(self, grab.current_grab(), serial);
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+        if let Some(pointer) = seat.get_pointer() {
+            if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        }
+    }
 }
 
 delegate_xdg_shell!(Aurora);
