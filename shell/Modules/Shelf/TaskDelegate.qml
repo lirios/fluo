@@ -25,6 +25,8 @@ ShelfDelegate {
     readonly property DesktopEntry entry: TaskTracker.entryOfApplication(modelData, toplevels, DesktopEntries.applications.values, name => DesktopEntries.heuristicLookup(name))
     readonly property bool running: toplevels.length > 0
     readonly property bool active: toplevels.some(t => t.activated)
+    // Running with every window minimized
+    readonly property bool minimized: running && toplevels.every(t => t.minimized)
     readonly property bool pinned: !!entry && ShelfSettings.pinnedApps.includes(entry.id)
     readonly property string appId: toplevels[0]?.appId ?? modelData
     readonly property string appName: entry?.name ?? appId
@@ -38,6 +40,29 @@ ShelfDelegate {
     property bool toolTipDismissed: false
 
     checked: active
+
+    // Where the icon is, so that windows are minimized into it
+    readonly property rect iconRect: {
+        // Evaluated again whenever the icon moves within the shelf
+        iconWatcher.transform;
+        return shelfWindow.itemRect(delegate);
+    }
+
+    function publishIconRect() {
+        for (const toplevel of toplevels)
+            toplevel.setRectangle(shelfWindow, iconRect);
+    }
+
+    onIconRectChanged: publishIconRect()
+    onToplevelsChanged: publishIconRect()
+    Component.onCompleted: publishIconRect()
+
+    TransformWatcher {
+        id: iconWatcher
+
+        a: delegate
+        b: shelfWindow.contentItem
+    }
 
     onRunningChanged: {
         if (running)
@@ -55,9 +80,13 @@ ShelfDelegate {
         shelfWindow.popupCatcher.close();
 
         if (delegate.running) {
-            const toplevel = delegate.toplevels[0];
-            toplevel.minimized = false;
-            toplevel.activate();
+            const action = TaskTracker.clickAction(delegate.toplevels);
+            if (action.minimize) {
+                action.toplevel.minimized = true;
+            } else {
+                action.toplevel.minimized = false;
+                action.toplevel.activate();
+            }
         } else {
             const command = AppLauncher.buildCommand(delegate.entry);
             if (command) {
@@ -120,18 +149,25 @@ ShelfDelegate {
             asynchronous: true
         }
 
-        // Running indicator; change color when the app has focus
+        // Running indicator; changes color when the app has focus and shrinks
+        // to a dot when all of its windows are minimized
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 1
-            width: parent.width / 2
+            width: delegate.minimized ? height : parent.width / 2
             height: 4
             radius: 2
             color: delegate.active ? MD.Style.onSurfaceColor : MD.Style.onSurfaceVariantColor
             opacity: delegate.running ? 1 : 0
 
             Behavior on opacity {
+                NumberAnimation {
+                    duration: MD.Tokens.motion.duration.medium1
+                }
+            }
+
+            Behavior on width {
                 NumberAnimation {
                     duration: MD.Tokens.motion.duration.medium1
                 }

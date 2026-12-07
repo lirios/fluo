@@ -74,3 +74,17 @@ function listApplications(pinnedIds, toplevels, applications, heuristicLookup) {
 function toplevelsOf(key, toplevels, applications, heuristicLookup) {
     return toplevels.filter(t => applicationKey(t.appId, applications, heuristicLookup) === key);
 }
+
+// What a click on a running application does: its only window is toggled,
+// several windows are cycled through.
+function clickAction(appToplevels) {
+    const current = appToplevels.findIndex(t => t.activated && !t.minimized);
+
+    if (current < 0) {
+        const toplevel = appToplevels.find(t => !t.minimized) ?? appToplevels[0];
+        return { toplevel, minimize: false };
+    }
+
+    const next = (current + 1) % appToplevels.length;
+    return { toplevel: appToplevels[next], minimize: next === current };
+}

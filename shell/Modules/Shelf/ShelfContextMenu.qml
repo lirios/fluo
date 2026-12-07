@@ -80,6 +80,26 @@ ContextMenu {
 
     MD.MenuItem {
         width: parent.width
+        text: qsTr("Restore")
+        visible: contextMenu.toplevels.some(t => t.minimized)
+        onTriggered: {
+            contextMenu.toplevels.filter(t => t.minimized).forEach(t => t.minimized = false);
+            contextMenu.visible = false;
+        }
+    }
+
+    MD.MenuItem {
+        width: parent.width
+        text: qsTr("Minimize")
+        visible: contextMenu.toplevels.some(t => !t.minimized)
+        onTriggered: {
+            contextMenu.toplevels.forEach(t => t.minimized = true);
+            contextMenu.visible = false;
+        }
+    }
+
+    MD.MenuItem {
+        width: parent.width
         text: qsTr("Close")
         visible: contextMenu.toplevels.length > 0
         onTriggered: {
