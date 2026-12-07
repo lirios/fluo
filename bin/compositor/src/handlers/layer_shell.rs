@@ -6,12 +6,13 @@ use smithay::{
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    utils::{Logical, Size},
     wayland::{
         compositor::with_states,
         shell::{
             wlr_layer::{
-                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler,
-                WlrLayerShellState,
+                Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData,
+                WlrLayerShellHandler, WlrLayerShellState,
             },
             xdg::PopupSurface,
         },
@@ -58,6 +59,37 @@ impl Aurora {
             self.refresh_layer_focus();
         }
     }
+
+    /// Let a surface be committed after its layer role is destroyed.
+    ///
+    /// Smithay keeps checking the size of such a surface, whose layer state is
+    /// back to the defaults, and disconnects the client. Qt does that commit when
+    /// it hides or destroys a layer shell window.
+    pub(super) fn pre_commit_layer_surface(&mut self, surface: &WlSurface) {
+        let had_role = with_states(surface, |states| {
+            states.data_map.get::<LayerSurfaceData>().is_some()
+        });
+        let has_role = || {
+            self.layer_shell
+                .layer_surfaces()
+                .any(|layer| layer.wl_surface() == surface)
+        };
+        if had_role && !has_role() {
+            // Any size passes the check, and nothing else reads it without a role
+            set_requested_size(surface, (1, 1).into());
+        }
+    }
+}
+
+/// Set the size requested by the client of a layer surface, until it asks for another.
+fn set_requested_size(surface: &WlSurface, size: Size<i32, Logical>) {
+    with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<LayerSurfaceCachedState>()
+            .pending()
+            .size = size;
+    });
 }
 
 impl WlrLayerShellHandler for Aurora {
@@ -72,6 +104,9 @@ impl WlrLayerShellHandler for Aurora {
         _layer: Layer,
         namespace: String,
     ) {
+        // Drop the size left over from a previous role, if any
+        set_requested_size(surface.wl_surface(), Default::default());
+
         let Some(output) = output
             .as_ref()
             .and_then(Output::from_resource)

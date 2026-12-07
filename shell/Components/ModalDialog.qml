@@ -9,9 +9,7 @@ import Fluid as MD
 
 // Material 3 dialog that covers every screen with a scrim, blocking input to
 // everything below it and holding the keyboard until it is closed.
-// Show it with open(). The windows stay mapped while the dialog is closed, and
-// instances must not be destroyed: the compositor disconnects the shell when a
-// layer surface goes away.
+// Show it with open(). The windows stay mapped while the dialog is closed.
 // Only one dialog can be open at a time.
 Scope {
     id: dialog

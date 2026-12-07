@@ -42,8 +42,7 @@ Scope {
             required property ShellScreen modelData
 
             screen: modelData
-            // Always mapped, and input-transparent while no popup is open: hiding a
-            // layer surface makes the compositor reject the commit that unmaps it
+            // Always mapped, and input-transparent while no popup is open
             visible: true
             mask: Region {
                 item: root.openPopup !== null ? catcher : null

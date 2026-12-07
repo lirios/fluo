@@ -10,7 +10,8 @@ use smithay::{
         protocol::wl_surface::WlSurface,
     },
     wayland::compositor::{
-        CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
+        CompositorClientState, CompositorHandler, CompositorState, add_pre_commit_hook,
+        is_sync_subsurface,
     },
 };
 
@@ -34,6 +35,13 @@ impl CompositorHandler for Aurora {
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
         &client.get_data::<ClientState>().unwrap().compositor
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        // Added before any role, so that it runs before the hooks of the roles
+        add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
+            state.pre_commit_layer_surface(surface);
+        });
     }
 
     fn commit(&mut self, surface: &WlSurface) {

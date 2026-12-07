@@ -544,3 +544,25 @@ fn destroying_a_window_returns_focus() {
     assert_eq!(harness.aurora.windows.len(), 1);
     assert!(first.is_activated());
 }
+
+#[test]
+fn a_surface_can_be_committed_after_its_layer_role_is_destroyed() {
+    let mut harness = Harness::new();
+    let (panel, layer) = harness.client.panel(48);
+    harness.roundtrip();
+    let buffer = harness.client.buffer(1280, 48);
+    panel.attach(Some(&buffer), 0, 0);
+    panel.commit();
+    harness.roundtrip();
+
+    // What Qt does when it hides or destroys a layer shell window
+    layer.destroy();
+    panel.attach(None, 0, 0);
+    panel.commit();
+    harness.roundtrip();
+
+    // The surface can take the role again, with nothing left over from before
+    let _layer = harness.client.overlay(&panel);
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.layer_size, (1280, 720));
+}

@@ -56,6 +56,8 @@ pub(super) struct Recorded {
     /// Task bar handles, in the order the windows were created.
     pub(super) handles: Vec<ZwlrForeignToplevelHandleV1>,
     pub(super) button_serial: Option<u32>,
+    /// Size of the latest layer surface configure.
+    pub(super) layer_size: (u32, u32),
     pub(super) synced: bool,
 }
 
@@ -205,6 +207,21 @@ impl Client {
         surface.commit();
         (surface, layer)
     }
+
+    /// Give `surface` a layer role that covers the output, leaving the size unset.
+    pub(super) fn overlay(&self, surface: &WlSurface) -> ZwlrLayerSurfaceV1 {
+        let layer = self.globals().layer_shell.get_layer_surface(
+            surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Overlay,
+            "overlay".into(),
+            &self.qh(),
+            (),
+        );
+        layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
+        surface.commit();
+        layer
+    }
 }
 
 impl Dispatch<XdgSurface, usize> for Recorded {
@@ -300,14 +317,20 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Recorded {
 
 impl Dispatch<ZwlrLayerSurfaceV1, ()> for Recorded {
     fn event(
-        _state: &mut Self,
+        state: &mut Self,
         proxy: &ZwlrLayerSurfaceV1,
         event: zwlr_layer_surface_v1::Event,
         _data: &(),
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+        if let zwlr_layer_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            state.layer_size = (width, height);
             proxy.ack_configure(serial);
         }
     }
