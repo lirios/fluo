@@ -34,13 +34,6 @@ include(CTest)
 include(cmake/LiriAddQmlModule.cmake)
 include(cmake/LiriInstallDirs.cmake)
 
-# -- Paths --------------------------------------------------------------------
-
-foreach(path IN ITEMS CMAKE_INSTALL_PREFIX CMAKE_INSTALL_FULL_BINDIR CMAKE_INSTALL_FULL_LIBDIR CMAKE_INSTALL_FULL_DATADIR)
-    string(REPLACE "'" "'\\''" "${path}_SH" "${${path}}")
-endforeach()
-configure_file(prefix.sh.in prefix.sh @ONLY NEWLINE_STYLE UNIX)
-
 # -- Subdirectories -----------------------------------------------------------
 
 add_subdirectory(crates)
