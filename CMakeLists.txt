@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 
 cmake_minimum_required(VERSION 3.25)
-project(Fluo VERSION 0.1.0 LANGUAGES C)
+project(Fluo VERSION 0.1.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 

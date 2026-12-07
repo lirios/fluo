@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <enum id="io.liri.fluo.BackgroundMode">
+    <value nick="solid" value="0"/>
+    <value nick="horizontal-gradient" value="1"/>
+    <value nick="vertical-gradient" value="2"/>
+    <value nick="wallpaper" value="3"/>
+  </enum>
+  <enum id="io.liri.fluo.BackgroundFillMode">
+    <value nick="stretch" value="0"/>
+    <value nick="preserve-aspect-fit" value="1"/>
+    <value nick="preserve-aspect-crop" value="2"/>
+    <value nick="tile" value="3"/>
+    <value nick="tile-vertically" value="4"/>
+    <value nick="tile-horizontally" value="5"/>
+    <value nick="pad" value="6"/>
+  </enum>
+  <schema id="io.liri.fluo.background" path="/io/liri/fluo/background/">
+    <key name="mode" enum="io.liri.fluo.BackgroundMode">
+      <default>wallpaper</default>
+      <summary>Background Mode</summary>
+      <description>
+        Determines which kind of background is rendered.
+        Possible values are "solid", "horizontal-gradient", "vertical-gradient", "wallpaper".
+      </description>
+    </key>
+    <key name="primary-color" type="color">
+      <default>#336688</default>
+      <summary>Primary Color</summary>
+      <description>
+        Left or Top color when drawing gradients, or the solid color.
+      </description>
+    </key>
+    <key name="secondary-color" type="color">
+      <default>#334455</default>
+      <summary>Secondary Color</summary>
+      <description>
+        Right or Bottom color when drawing gradients, not used for solid color.
+      </description>
+    </key>
+    <key name="picture-url" type="string">
+      <default></default>
+      <summary>Picture URL</summary>
+      <description>
+        URL to use for the background image.
+      </description>
+    </key>
+    <key name="fill-mode" enum="io.liri.fluo.BackgroundFillMode">
+      <default>stretch</default>
+      <summary>Picture Fill Mode</summary>
+      <description>
+        How to fill the picture. Possible values are "stretch",
+        "preserve-aspect-fit", "preserve-aspect-crop", "tile",
+        "tile-vertically", "tile-horizontally", "pad".
+      </description>
+    </key>
+  </schema>
+</schemalist>

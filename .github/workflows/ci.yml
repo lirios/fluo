@@ -17,7 +17,7 @@ jobs:
       - name: Install build dependencies
         run: |
           dnf install -y cargo cmake ninja-build findutils gcc-c++ git pkgconf-pkg-config \
-            libxkbcommon-devel wayland-devel qt6-qtdeclarative-devel
+            libxkbcommon-devel wayland-devel qt6-qtdeclarative-devel qt6-qtshadertools-devel
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

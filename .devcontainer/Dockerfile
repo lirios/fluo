@@ -4,7 +4,7 @@ RUN dnf install -y \
         cargo rust-src rustfmt clippy \
         cmake ninja-build clang gcc gcc-c++ gdb git pkgconf-pkg-config python3 \
         libxkbcommon-devel wayland-devel mesa-libEGL mesa-dri-drivers \
-        qt6-qtdeclarative-devel qt6-qtwayland quickshell \
+        qt6-qtdeclarative-devel qt6-qtshadertools-devel qt6-qtwayland quickshell \
         shadow-utils sudo \
     && dnf clean all \
     && useradd --create-home --shell /bin/bash vscode \

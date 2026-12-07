@@ -5,6 +5,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
+import qs.Settings
+
 Variants {
     model: Quickshell.screens
 
@@ -13,11 +15,29 @@ Variants {
 
         required property ShellScreen modelData
         readonly property bool darkMode: Application.styleHints.colorScheme === Qt.ColorScheme.Dark
+        readonly property int imageFillMode: {
+            switch (BackgroundSettings.fillMode) {
+            case BackgroundSettings.FillMode.PreserveAspectFit:
+                return Image.PreserveAspectFit;
+            case BackgroundSettings.FillMode.PreserveAspectCrop:
+                return Image.PreserveAspectCrop;
+            case BackgroundSettings.FillMode.Tile:
+                return Image.Tile;
+            case BackgroundSettings.FillMode.TileVertically:
+                return Image.TileVertically;
+            case BackgroundSettings.FillMode.TileHorizontally:
+                return Image.TileHorizontally;
+            case BackgroundSettings.FillMode.Pad:
+                return Image.Pad;
+            default:
+                return Image.Stretch;
+            }
+        }
 
         screen: modelData
         focusable: false
         exclusionMode: ExclusionMode.Ignore
-        color: backgroundWindow.darkMode ? "#17152c" : "#dcdaf0"
+        color: "black"
         WlrLayershell.layer: WlrLayer.Background
         WlrLayershell.namespace: "fluo:background"
 
@@ -28,11 +48,20 @@ Variants {
             right: true
         }
 
-        Image {
+        BackgroundView {
             anchors.fill: parent
-            asynchronous: true
-            fillMode: Image.PreserveAspectCrop
-            source: "file://" + Quickshell.shellPath(backgroundWindow.darkMode ? "../wallpapers/fluo-dark.png" : "../wallpapers/fluo-light.png")
+            mode: BackgroundSettings.mode
+            primaryColor: BackgroundSettings.primaryColor
+            secondaryColor: BackgroundSettings.secondaryColor
+            imageFillMode: backgroundWindow.imageFillMode
+            imageSource: {
+                if (BackgroundSettings.pictureUrl) {
+                    return "file://" + Quickshell.shellPath(BackgroundSettings.pictureUrl);
+                } else {
+                    return "file://" + Quickshell.shellPath(backgroundWindow.darkMode ? "../wallpapers/fluo-dark.png" : "../wallpapers/fluo-light.png");
+                }
+            }
+            shaderSource: "file://" + Quickshell.shellPath("Shaders/reveal.frag.qsb")
         }
     }
 }

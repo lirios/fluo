@@ -37,6 +37,8 @@ CMake uses GNUInstallDirs. By default it installs the Rust binaries to
 `bin/`, the Quickshell files to `share/fluo/shell/`, and the wallpapers to
 `share/fluo/wallpapers/`, all under the configured prefix. The Quickshell
 files run directly as QML.
+Shaders in `shell/Shaders/` are compiled with Qt Shader Tools and installed to
+`share/fluo/shell/Shaders/`, so they are only available to an installed shell.
 
 After installing into a custom prefix, source the generated environment
 script before launching Fluo from your terminal:
