@@ -51,6 +51,52 @@ The script uses the prefix configured with `CMAKE_INSTALL_PREFIX` and adds
 existing binary, library, Qt plugin, and QML import directories to this
 shell's environment.
 
+Run the tests, which use a private D-Bus bus instead of the system one:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+### QML modules
+
+`imports/` holds Fluo's C++ QML modules, one per subdirectory. They are built
+into `build/qml/` and installed to `lib/qt6/qml/` (`lib64` on some
+distributions). The shell imports them, so build them before running it from
+the source tree, and add `build/qml/` to `QML_IMPORT_PATH`. The VS Code tasks
+do this already.
+
+`Fluo.Services.AccountsService` provides a frontend to
+[AccountsService](https://gitlab.freedesktop.org/accountsservice/accountsservice):
+
+```qml
+import QtQuick
+import Fluo.Services.AccountsService
+
+Column {
+    Text {
+        text: Accounts.currentUser?.displayName ?? ""
+    }
+
+    Repeater {
+        model: Accounts.users
+
+        Text {
+            required property UserAccount user
+
+            text: user.userName
+        }
+    }
+}
+```
+
+`Accounts` and `UserAccount` properties are read-only. Change them with the
+setter methods, such as `setRealName()`, and handle `requestFailed` for errors.
+Changes that need authorization also need a polkit agent in the session.
+
+`UserAccount.loginHistory` lists past and open sessions. Expiration settings
+and the languages used on the system are read on demand, with
+`UserAccount.loadExpirationPolicy()` and `Accounts.loadUsersLanguages()`.
+
 ### Try the nested desktop
 
 In VS Code, open **Tasks: Run Task** and run **Fluo: Run compositor**. Fluo
@@ -67,6 +113,7 @@ Start the compositor from the repository root. It starts Quickshell from
 `./shell`, or from `$FLUO_SHELL_PATH` if set:
 
 ```sh
+export QML_IMPORT_PATH="$PWD/build/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 cargo run -p fluo-compositor
 ```
 
@@ -104,6 +151,8 @@ cargo run -p xdg-desktop-portal-fluo
 | `bin/session/` | Rust session manager. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
 | `shell/` | Quickshell QML shell. |
+| `imports/` | C++ QML modules, such as `Fluo.Services.AccountsService`. |
+| `tests/` | Tests for the C++ QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |
 

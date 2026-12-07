@@ -6,7 +6,10 @@
       "type": "process",
       "command": "cargo",
       "args": ["run", "-p", "fluo-compositor"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+      },
       "problemMatcher": []
     },
     {
@@ -14,7 +17,10 @@
       "type": "process",
       "command": "cargo",
       "args": ["run", "-p", "fluo-session"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+      },
       "problemMatcher": []
     },
     {
@@ -30,7 +36,10 @@
       "type": "process",
       "command": "quickshell",
       "args": ["-p", "./shell"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+      },
       "problemMatcher": []
     }
   ]

@@ -17,7 +17,7 @@ jobs:
       - name: Install build dependencies
         run: |
           dnf install -y cargo cmake ninja-build findutils gcc-c++ git pkgconf-pkg-config \
-            libxkbcommon-devel wayland-devel qt6-qtdeclarative-devel qt6-qtshadertools-devel
+            libxkbcommon-devel wayland-devel libxcrypt-devel dbus-daemon qt6-qtdeclarative-devel qt6-qtshadertools-devel
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -25,6 +25,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
+          ctest --test-dir build --output-on-failure
           cmake --install build --prefix "$RUNNER_TEMP/fluo"
       - name: Check QML syntax
         run: find shell -type f -name '*.qml' -exec qmlformat-qt6 {} + >/dev/null
