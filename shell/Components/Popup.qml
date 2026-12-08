@@ -5,25 +5,13 @@ import QtQuick
 import Quickshell
 import Fluid as MD
 
-PopupWindow {
+PopupBase {
     id: popupWindow
 
     default property alias contentData: content.data
 
-    // Registered as the open popup whenever the menu is shown
-    property var popupCatcher: null
-
     // Transparent room around the card, for its shadow to be drawn in
     readonly property real shadowMargin: MD.Tokens.measurement.space200
-
-    onVisibleChanged: {
-        if (visible && popupCatcher)
-            popupCatcher.track(popupWindow);
-    }
-
-    color: "transparent"
-
-    grabFocus: true
 
     // The content decides how big the popup is
     implicitWidth: content.width + (MD.Tokens.measurement.space300 + shadowMargin) * 2

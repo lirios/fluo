@@ -12,13 +12,9 @@ import qs.Modules.Shelf
 
 ShellRoot {
     PopupCatcher {
-        id: popupCatcher
-
         Background {}
 
-        Shelf {
-            popupCatcher: popupCatcher
-        }
+        Shelf {}
 
         Notifications {}
     }

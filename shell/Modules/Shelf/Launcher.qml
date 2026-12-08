@@ -175,9 +175,10 @@ Popup {
                     return;
                 event.accepted = true;
             }
-            Keys.onEscapePressed: {
+            // With nothing to clear, the popup gets it
+            Keys.onEscapePressed: event => {
                 if (text === "")
-                    popup.visible = false;
+                    event.accepted = false;
                 else
                     clear();
             }

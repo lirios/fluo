@@ -79,7 +79,7 @@ ShelfDelegate {
     onPressed: toolTipDismissed = true
 
     onClicked: {
-        shelfWindow.popupCatcher.close();
+        PopupState.close();
 
         if (delegate.running) {
             const action = TaskTracker.clickAction(delegate.toplevels);
@@ -193,7 +193,6 @@ ShelfDelegate {
         id: contextMenu
 
         anchor.item: delegate
-        popupCatcher: shelfWindow.popupCatcher
         entry: delegate.entry
         appName: delegate.appName
         toplevels: delegate.toplevels

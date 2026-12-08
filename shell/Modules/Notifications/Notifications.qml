@@ -9,6 +9,8 @@ import Quickshell.Wayland
 
 import Fluid as MD
 
+import qs.Components
+
 Scope {
     NotificationServer {
         id: server
@@ -49,6 +51,8 @@ Scope {
 
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
+
+        OutsidePressWatcher {}
 
         ListView {
             id: listView

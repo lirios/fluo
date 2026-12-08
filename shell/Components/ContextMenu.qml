@@ -5,7 +5,7 @@ import QtQuick
 import Quickshell
 import Fluid as MD
 
-PopupWindow {
+PopupBase {
     id: contextMenu
 
     default property alias contentData: content.data
@@ -18,16 +18,6 @@ PopupWindow {
     // Transparent room around the menu, for its shadow to be drawn in
     readonly property real shadowMargin: MD.Tokens.measurement.space200
 
-    // Registered as the open popup whenever the menu is shown
-    property var popupCatcher: null
-
-    onVisibleChanged: {
-        if (visible && popupCatcher)
-            popupCatcher.track(contextMenu);
-    }
-
-    grabFocus: true
-    color: "transparent"
     implicitWidth: menuWidth + shadowMargin * 2
     implicitHeight: content.implicitHeight + (contentPadding + shadowMargin) * 2
 

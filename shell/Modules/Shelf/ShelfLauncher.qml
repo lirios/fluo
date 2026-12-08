@@ -27,7 +27,6 @@ ShelfDelegate {
         id: launcher
 
         anchor.item: control
-        popupCatcher: shelfWindow.popupCatcher
         availableHeight: (shelfWindow.screen?.height ?? 0) - Theme.shelfHeight
     }
 }

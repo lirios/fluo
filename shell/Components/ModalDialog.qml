@@ -14,17 +14,9 @@ import Fluid as MD
 Scope {
     id: dialog
 
-    // Flags that can be combined, named after the ones of Qt Quick's Popup.
-    // Outside means on the scrim of any screen.
-    enum ClosePolicy {
-        NoAutoClose = 0,
-        CloseOnPressOutside = 1,
-        CloseOnReleaseOutside = 2,
-        CloseOnEscape = 4
-    }
-
-    // What the user can do to close the dialog, besides using its actions
-    property int closePolicy: ModalDialog.CloseOnPressOutside | ModalDialog.CloseOnEscape
+    // What the user can do to close the dialog, besides using its actions,
+    // with the flags of ClosePolicy. Outside means on the scrim of any screen.
+    property int closePolicy: ClosePolicy.CloseOnPressOutside | ClosePolicy.CloseOnEscape
 
     // Screen the dialog is shown on, the others only get the scrim
     property ShellScreen screen: Quickshell.screens[0] ?? null
@@ -48,6 +40,8 @@ Scope {
             console.warn("Cannot open modal dialog", title, "while", ModalState.current.title, "is open");
             return false;
         }
+        // A popup would stay below the scrim, holding the input
+        PopupState.close();
         ModalState.current = dialog;
         _opened = true;
         return true;
@@ -78,11 +72,11 @@ Scope {
         // Given up as soon as the dialog starts closing
         WlrLayershell.keyboardFocus: dialog.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-        onEscapePressed: dialog._closeIf(ModalDialog.CloseOnEscape)
-        onScrimPressed: dialog._closeIf(ModalDialog.CloseOnPressOutside)
+        onEscapePressed: dialog._closeIf(ClosePolicy.CloseOnEscape)
+        onScrimPressed: dialog._closeIf(ClosePolicy.CloseOnPressOutside)
         onScrimReleased: (x, y) => {
             if (!card.contains(card.mapFromItem(null, x, y)))
-                dialog._closeIf(ModalDialog.CloseOnReleaseOutside);
+                dialog._closeIf(ClosePolicy.CloseOnReleaseOutside);
         }
 
         MD.ElevationRectangle {
@@ -171,8 +165,8 @@ Scope {
             screen: modelData
             shown: dialog.opened
 
-            onScrimPressed: dialog._closeIf(ModalDialog.CloseOnPressOutside)
-            onScrimReleased: dialog._closeIf(ModalDialog.CloseOnReleaseOutside)
+            onScrimPressed: dialog._closeIf(ClosePolicy.CloseOnPressOutside)
+            onScrimReleased: dialog._closeIf(ClosePolicy.CloseOnReleaseOutside)
         }
     }
 }

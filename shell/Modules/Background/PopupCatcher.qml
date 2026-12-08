@@ -5,35 +5,14 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
-// Parent of all shell windows. Keeps track of the open popup and, while one
-// is open, covers every screen with a transparent window that closes it on
-// any press outside the popup.
+import qs.Components
+
+// Parent of all shell windows. While a popup or context menu is open, covers
+// every screen with a transparent window below them, so that presses on other
+// applications reach the shell and the popup's close policy decides what they
+// do. Otherwise the compositor would close the popup on any of them.
 Scope {
     id: root
-
-    property var openPopup: null
-
-    function track(popup) {
-        if (openPopup && openPopup !== popup)
-            openPopup.visible = false;
-        openPopup = popup;
-    }
-
-    function close() {
-        if (openPopup)
-            openPopup.visible = false;
-        openPopup = null;
-    }
-
-    // Popups can also be closed by their own actions or by the popup grab
-    Connections {
-        target: root.openPopup
-
-        function onVisibleChanged() {
-            if (root.openPopup && !root.openPopup.visible)
-                root.openPopup = null;
-        }
-    }
 
     Variants {
         model: Quickshell.screens
@@ -45,7 +24,7 @@ Scope {
             // Always mapped, and input-transparent while no popup is open
             visible: true
             mask: Region {
-                item: root.openPopup !== null ? catcher : null
+                item: PopupState.current !== null ? catcher : null
             }
             focusable: false
             exclusionMode: ExclusionMode.Ignore
@@ -71,7 +50,8 @@ Scope {
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.AllButtons
-                    onPressed: root.close()
+                    onPressed: PopupState.pressOutside()
+                    onReleased: PopupState.releaseOutside()
                 }
             }
         }

@@ -7,13 +7,10 @@ import Quickshell
 import Quickshell.Wayland
 import Fluid as MD
 
+import qs.Components
 import qs.Theme
 
 Variants {
-    id: shelf
-
-    required property var popupCatcher
-
     model: Quickshell.screens
 
     PanelWindow {
@@ -23,8 +20,6 @@ Variants {
 
         // Desktop entry IDs, in display order; changed at runtime by pinning.
         property var pinnedApps: ["org.gnome.Console",]
-
-        readonly property var popupCatcher: shelf.popupCatcher
 
         screen: modelData
         color: "transparent"
@@ -43,15 +38,7 @@ Variants {
             right: true
         }
 
-        // Close on press: delegates open their menus on release (tapped),
-        // which must not be dismissed by the same click
-        TapHandler {
-            acceptedButtons: Qt.AllButtons
-            onPressedChanged: {
-                if (pressed)
-                    shelfWindow.popupCatcher.close();
-            }
-        }
+        OutsidePressWatcher {}
 
         Rectangle {
             id: shelfBackground
