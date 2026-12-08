@@ -51,7 +51,8 @@ function entryOfApplication(key, appToplevels, applications, heuristicLookup) {
 }
 
 // Application keys to show, in display order: pinned desktop entries first,
-// then the other running applications in toplevel order.
+// then the other running applications in toplevel order. pinnedIds is
+// undefined when the settings schema is not installed.
 function listApplications(pinnedIds, toplevels, applications, heuristicLookup) {
     const keys = [];
     const add = key => {
@@ -59,7 +60,7 @@ function listApplications(pinnedIds, toplevels, applications, heuristicLookup) {
             keys.push(key);
     };
 
-    for (const id of pinnedIds) {
+    for (const id of pinnedIds ?? []) {
         const entry = entryOf(id, applications);
         if (entry)
             add(normalize(entry.id));

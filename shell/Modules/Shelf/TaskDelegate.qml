@@ -27,7 +27,9 @@ ShelfDelegate {
     readonly property bool active: toplevels.some(t => t.activated)
     // Running with every window minimized
     readonly property bool minimized: running && toplevels.every(t => t.minimized)
-    readonly property bool pinned: !!entry && ShelfSettings.pinnedApps.includes(entry.id)
+    // Undefined when the settings schema is not installed
+    readonly property var pinnedApps: ShelfSettings.pinnedApps ?? []
+    readonly property bool pinned: !!entry && pinnedApps.includes(entry.id)
     readonly property string appId: toplevels[0]?.appId ?? modelData
     readonly property string appName: entry?.name ?? appId
     readonly property string iconSource: Quickshell.iconPath(entry ? entry.icon : appId, true) || Quickshell.iconPath("application-x-executable", true)
@@ -198,7 +200,7 @@ ShelfDelegate {
         pinned: delegate.pinned
         onPinToggled: {
             const id = delegate.entry.id;
-            ShelfSettings.pinnedApps = delegate.pinned ? ShelfSettings.pinnedApps.filter(p => p !== id) : [...ShelfSettings.pinnedApps, id];
+            ShelfSettings.pinnedApps = delegate.pinned ? delegate.pinnedApps.filter(p => p !== id) : [...delegate.pinnedApps, id];
         }
     }
 }
