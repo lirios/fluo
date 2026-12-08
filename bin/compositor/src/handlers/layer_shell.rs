@@ -142,6 +142,12 @@ impl WlrLayerShellHandler for Aurora {
 
     fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
         self.unconstrain_popup(&popup);
+        if let Some((_, seat, serial)) = self
+            .pending_popup_grab
+            .take_if(|(pending, ..)| *pending == popup)
+        {
+            self.start_popup_grab(popup, seat, serial);
+        }
     }
 }
 

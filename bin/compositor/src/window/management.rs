@@ -276,6 +276,11 @@ impl Aurora {
 
     /// Mark the window owning the keyboard focus as active.
     pub(crate) fn update_activation(&mut self, focused: Option<&WlSurface>) {
+        // Menus and launchers of the shell only borrow the keyboard: the window
+        // in use stays active
+        if focused.is_some_and(|surface| self.is_layer_popup(surface)) {
+            return;
+        }
         let active = focused.and_then(|surface| self.window_for_descendant(surface));
         for window in &self.windows {
             let activated = active.as_ref() == Some(window);
@@ -328,6 +333,13 @@ impl Aurora {
         } else if std::mem::take(&mut self.layer_has_focus) {
             self.focus_topmost();
         }
+    }
+
+    fn is_layer_popup(&self, surface: &WlSurface) -> bool {
+        self.popups
+            .find_popup(surface)
+            .and_then(|popup| find_popup_root_surface(&popup).ok())
+            .is_some_and(|root| self.is_layer_surface(&root))
     }
 
     /// Whether `surface` is a layer surface that is still mapped.

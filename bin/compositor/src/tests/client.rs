@@ -23,6 +23,8 @@ use wayland_protocols::xdg::{
         zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
     },
     shell::client::{
+        xdg_popup::{self, XdgPopup},
+        xdg_positioner::XdgPositioner,
         xdg_surface::{self, XdgSurface},
         xdg_toplevel::{self, XdgToplevel},
         xdg_wm_base::XdgWmBase,
@@ -58,6 +60,8 @@ pub(super) struct Recorded {
     pub(super) button_serial: Option<u32>,
     /// Size of the latest layer surface configure.
     pub(super) layer_size: (u32, u32),
+    /// How many popups the compositor dismissed.
+    pub(super) dismissed_popups: usize,
     pub(super) synced: bool,
 }
 
@@ -66,6 +70,20 @@ pub(super) struct Surface {
     pub(super) xdg: XdgSurface,
     pub(super) toplevel: XdgToplevel,
     pub(super) decoration: Option<ZxdgToplevelDecorationV1>,
+}
+
+pub(super) struct Popup {
+    surface: WlSurface,
+    pub(super) xdg: XdgSurface,
+    popup: XdgPopup,
+}
+
+impl Popup {
+    pub(super) fn destroy(self) {
+        self.popup.destroy();
+        self.xdg.destroy();
+        self.surface.destroy();
+    }
 }
 
 pub(super) struct Client {
@@ -208,6 +226,48 @@ impl Client {
         (surface, layer)
     }
 
+    /// A popup of a panel that grabs the input, with the requests in the order
+    /// Qt sends them: the grab comes before the popup gets its parent.
+    pub(super) fn panel_popup(&self, panel: &ZwlrLayerSurfaceV1, serial: u32) -> Popup {
+        let qh = self.qh();
+        let globals = self.globals();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let xdg = globals.wm_base.get_xdg_surface(&surface, &qh, ());
+        let positioner = globals.wm_base.create_positioner(&qh, ());
+        positioner.set_size(200, 200);
+        positioner.set_anchor_rect(0, 0, 10, 10);
+        let popup = xdg.get_popup(None, &positioner, &qh, ());
+        popup.grab(self.seat.as_ref().unwrap(), serial);
+        panel.get_popup(&popup);
+        positioner.destroy();
+        surface.commit();
+        Popup {
+            surface,
+            xdg,
+            popup,
+        }
+    }
+
+    /// A menu that grabs the input, opened from a window or from another menu.
+    pub(super) fn menu(&self, parent: &XdgSurface, serial: u32) -> Popup {
+        let qh = self.qh();
+        let globals = self.globals();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let xdg = globals.wm_base.get_xdg_surface(&surface, &qh, ());
+        let positioner = globals.wm_base.create_positioner(&qh, ());
+        positioner.set_size(100, 100);
+        positioner.set_anchor_rect(0, 0, 10, 10);
+        let popup = xdg.get_popup(Some(parent), &positioner, &qh, ());
+        popup.grab(self.seat.as_ref().unwrap(), serial);
+        positioner.destroy();
+        surface.commit();
+        Popup {
+            surface,
+            xdg,
+            popup,
+        }
+    }
+
     /// Give `surface` a layer role that covers the output, leaving the size unset.
     pub(super) fn overlay(&self, surface: &WlSurface) -> ZwlrLayerSurfaceV1 {
         let layer = self.globals().layer_shell.get_layer_surface(
@@ -221,6 +281,21 @@ impl Client {
         layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
         surface.commit();
         layer
+    }
+}
+
+impl Dispatch<XdgPopup, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &XdgPopup,
+        event: xdg_popup::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_popup::Event::PopupDone = event {
+            state.dismissed_popups += 1;
+        }
     }
 }
 
@@ -387,6 +462,8 @@ delegate_noop!(Recorded: ignore wl_shm::WlShm);
 delegate_noop!(Recorded: ignore WlShmPool);
 delegate_noop!(Recorded: ignore WlBuffer);
 delegate_noop!(Recorded: ignore XdgWmBase);
+delegate_noop!(Recorded: ignore XdgPositioner);
+delegate_noop!(Recorded: ignore XdgSurface);
 delegate_noop!(Recorded: ignore ZxdgDecorationManagerV1);
 delegate_noop!(Recorded: ignore ZwlrLayerShellV1);
 delegate_noop!(Recorded: ignore ZwlrForeignToplevelHandleV1);

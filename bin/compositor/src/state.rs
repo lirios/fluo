@@ -7,6 +7,7 @@ use smithay::{
     desktop::{PopupManager, Space},
     input::{Seat, SeatState, keyboard::Keycode, pointer::CursorImageStatus},
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
+    utils::Serial,
     wayland::{
         compositor::CompositorState,
         cursor_shape::CursorShapeManagerState,
@@ -15,7 +16,7 @@ use smithay::{
         selection::data_device::DataDeviceState,
         shell::{
             wlr_layer::WlrLayerShellState,
-            xdg::{XdgShellState, decoration::XdgDecorationState},
+            xdg::{PopupSurface, XdgShellState, decoration::XdgDecorationState},
         },
         shm::ShmState,
     },
@@ -40,6 +41,8 @@ pub(crate) struct Aurora {
     pub(crate) seat: Seat<Self>,
     pub(crate) space: Space<Window>,
     pub(crate) popups: PopupManager,
+    /// A grab requested by a popup that does not have its parent yet.
+    pub(crate) pending_popup_grab: Option<(PopupSurface, Seat<Self>, Serial)>,
     /// Every toplevel, from the least to the most recently used.
     pub(crate) windows: Vec<Window>,
     pub(crate) switcher: Option<Switcher>,
@@ -76,6 +79,7 @@ impl Aurora {
             seat,
             space: Space::default(),
             popups: PopupManager::default(),
+            pending_popup_grab: None,
             windows: Vec::new(),
             switcher: None,
             pointer: PointerState::default(),

@@ -123,6 +123,8 @@ impl Aurora {
 
     fn perform(&mut self, action: Action) {
         if let Action::SwitchWindow { backwards } = action {
+            // An open launcher or menu would keep the keyboard
+            self.dismiss_popups();
             self.switch_window(backwards);
             return;
         }

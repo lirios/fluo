@@ -4,8 +4,9 @@
 use smithay::{
     delegate_xdg_shell,
     desktop::{
-        PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, WindowSurfaceType,
-        find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
+        PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy,
+        WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
+        layer_map_for_output,
     },
     input::{
         Seat,
@@ -18,7 +19,7 @@ use smithay::{
             protocol::{wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
         },
     },
-    utils::{Point, Serial},
+    utils::{Point, SERIAL_COUNTER, Serial},
     wayland::{
         compositor::get_parent,
         shell::xdg::{
@@ -61,6 +62,92 @@ impl Aurora {
                 }
             }
         }
+    }
+
+    pub(super) fn start_popup_grab(
+        &mut self,
+        surface: PopupSurface,
+        seat: Seat<Self>,
+        serial: Serial,
+    ) {
+        let kind = PopupKind::Xdg(surface);
+        let Ok(root) = find_popup_root_surface(&kind) else {
+            return;
+        };
+        if self.window_for(&root).is_none() && !self.is_layer_surface(&root) {
+            return;
+        }
+        let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
+            return;
+        };
+
+        let previous = grab.previous_serial().unwrap_or(serial);
+        if let Some(keyboard) = seat.get_keyboard() {
+            if keyboard.is_grabbed() && !(keyboard.has_grab(serial) || keyboard.has_grab(previous))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            keyboard.set_focus(self, grab.current_grab(), serial);
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+        if let Some(pointer) = seat.get_pointer() {
+            if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        }
+    }
+
+    /// Take the keyboard back from a closed popup of a layer surface. Smithay
+    /// would return it to the layer surface, which may not even accept it.
+    fn release_layer_popup(&mut self, popup: &PopupSurface) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        if keyboard.current_focus().as_ref() != Some(popup.wl_surface())
+            || !popup
+                .get_parent_surface()
+                .is_some_and(|parent| self.is_layer_surface(&parent))
+        {
+            return;
+        }
+        self.end_popup_grab();
+    }
+
+    /// Close the popups holding the keyboard, with their submenus.
+    pub(crate) fn dismiss_popups(&mut self) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        let Some(mut popup) = keyboard
+            .current_focus()
+            .and_then(|surface| self.popups.find_popup(&surface))
+        else {
+            return;
+        };
+        // Dismissing the outermost popup also closes the ones opened from it
+        while let PopupKind::Xdg(xdg) = &popup {
+            let Some(parent) = xdg
+                .get_parent_surface()
+                .and_then(|surface| self.popups.find_popup(&surface))
+            else {
+                break;
+            };
+            popup = parent;
+        }
+        let Ok(root) = find_popup_root_surface(&popup) else {
+            return;
+        };
+        if let Err(error) = PopupManager::dismiss_popup(&root, &popup) {
+            eprintln!("Could not dismiss popup: {error}");
+        }
+        self.end_popup_grab();
+    }
+
+    fn end_popup_grab(&mut self) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        keyboard.unset_grab(self);
+        let pointer = self.seat.get_pointer().unwrap();
+        pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), 0);
+        self.focus_topmost();
     }
 
     /// Flip, slide or shrink a popup so that it stays on the output.
@@ -250,34 +337,17 @@ impl XdgShellHandler for Aurora {
         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
             return;
         };
-        let kind = PopupKind::Xdg(surface);
-        let Ok(root) = find_popup_root_surface(&kind) else {
-            return;
-        };
-        if self.window_for(&root).is_none() && !self.is_layer_surface(&root) {
+        // Popups of layer surfaces may ask for the grab before they get their
+        // parent, which Qt does: it is started once the parent is known
+        if surface.get_parent_surface().is_none() {
+            self.pending_popup_grab = Some((surface, seat, serial));
             return;
         }
-        let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
-            return;
-        };
+        self.start_popup_grab(surface, seat, serial);
+    }
 
-        let previous = grab.previous_serial().unwrap_or(serial);
-        if let Some(keyboard) = seat.get_keyboard() {
-            if keyboard.is_grabbed() && !(keyboard.has_grab(serial) || keyboard.has_grab(previous))
-            {
-                grab.ungrab(PopupUngrabStrategy::All);
-                return;
-            }
-            keyboard.set_focus(self, grab.current_grab(), serial);
-            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-        }
-        if let Some(pointer) = seat.get_pointer() {
-            if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(previous)) {
-                grab.ungrab(PopupUngrabStrategy::All);
-                return;
-            }
-            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
-        }
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.release_layer_popup(&surface);
     }
 }
 

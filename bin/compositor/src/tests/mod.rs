@@ -566,3 +566,90 @@ fn a_surface_can_be_committed_after_its_layer_role_is_destroyed() {
     harness.roundtrip();
     assert_eq!(harness.client.recorded.layer_size, (1280, 720));
 }
+
+#[test]
+fn a_panel_popup_borrows_the_keyboard_from_the_window() {
+    let mut harness = Harness::new();
+    let (_surface, window) = harness.open(true);
+    let (panel_surface, panel) = harness.client.panel(40);
+    harness.roundtrip();
+    let buffer = harness.client.buffer(1280, 40);
+    panel_surface.attach(Some(&buffer), 0, 0);
+    panel_surface.commit();
+    harness.roundtrip();
+
+    // Twice, so that nothing of the first popup gets in the way of the second
+    for _ in 0..2 {
+        harness.click((640, 700));
+        let serial = harness.client.recorded.button_serial.unwrap();
+        let popup = harness.client.panel_popup(&panel, serial);
+        harness.roundtrip();
+
+        let keyboard = harness.aurora.seat.get_keyboard().unwrap();
+        assert!(keyboard.is_grabbed());
+        assert_ne!(keyboard.current_focus(), window.surface());
+        assert!(window.is_activated());
+
+        popup.destroy();
+        harness.roundtrip();
+        harness.aurora.popups.cleanup();
+
+        assert!(!keyboard.is_grabbed());
+        assert_eq!(keyboard.current_focus(), window.surface());
+    }
+}
+
+#[test]
+fn alt_tab_dismisses_a_panel_popup_and_switches() {
+    let mut harness = Harness::new();
+    let (_first_surface, first) = harness.open(true);
+    let (_second_surface, second) = harness.open(true);
+    let (panel_surface, panel) = harness.client.panel(40);
+    harness.roundtrip();
+    let buffer = harness.client.buffer(1280, 40);
+    panel_surface.attach(Some(&buffer), 0, 0);
+    panel_surface.commit();
+    harness.roundtrip();
+    harness.click((640, 700));
+    let serial = harness.client.recorded.button_serial.unwrap();
+    let popup = harness.client.panel_popup(&panel, serial);
+    harness.roundtrip();
+
+    harness.shortcut(KEY_ALT, KEY_TAB);
+
+    let keyboard = harness.aurora.seat.get_keyboard().unwrap();
+    assert_eq!(harness.client.recorded.dismissed_popups, 1);
+    assert!(!keyboard.is_grabbed());
+    assert_eq!(keyboard.current_focus(), first.surface());
+    assert!(first.is_activated());
+    assert!(!second.is_activated());
+
+    // The client destroys the dismissed popup afterwards
+    popup.destroy();
+    harness.roundtrip();
+    assert_eq!(keyboard.current_focus(), first.surface());
+}
+
+#[test]
+fn alt_tab_dismisses_a_menu_with_its_submenu() {
+    let mut harness = Harness::new();
+    let (_first_surface, first) = harness.open(false);
+    let (second_surface, second) = harness.open(false);
+    let location = harness.geometry(&second).loc + Point::from((50, 50));
+    harness.click(location);
+    let serial = harness.client.recorded.button_serial.unwrap();
+    let menu = harness.client.menu(&second_surface.xdg, serial);
+    harness.roundtrip();
+    harness.click(location);
+    let serial = harness.client.recorded.button_serial.unwrap();
+    let _submenu = harness.client.menu(&menu.xdg, serial);
+    harness.roundtrip();
+    let keyboard = harness.aurora.seat.get_keyboard().unwrap();
+    assert!(keyboard.is_grabbed());
+
+    harness.shortcut(KEY_ALT, KEY_TAB);
+
+    assert_eq!(harness.client.recorded.dismissed_popups, 2);
+    assert!(!keyboard.is_grabbed());
+    assert_eq!(keyboard.current_focus(), first.surface());
+}
