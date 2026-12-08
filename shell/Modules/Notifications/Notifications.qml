@@ -52,7 +52,22 @@ Scope {
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
 
+        // The window spans the height of the screen: take input only where the
+        // notifications are, leaving the rest to what is below
+        mask: Region {
+            item: inputArea
+        }
+
         OutsidePressWatcher {}
+
+        Item {
+            id: inputArea
+
+            x: listView.x
+            y: listView.y
+            width: listView.width
+            height: Math.min(listView.contentHeight, listView.height)
+        }
 
         ListView {
             id: listView
