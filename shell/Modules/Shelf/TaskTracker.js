@@ -76,6 +76,19 @@ function toplevelsOf(key, toplevels, applications, heuristicLookup) {
     return toplevels.filter(t => applicationKey(t.appId, applications, heuristicLookup) === key);
 }
 
+// Toplevels of every running application, by application key.
+function groupByApplication(toplevels, applications, heuristicLookup) {
+    const groups = Object.create(null);
+
+    for (const toplevel of toplevels) {
+        const key = applicationKey(toplevel.appId, applications, heuristicLookup);
+        if (key !== "")
+            groups[key] = (groups[key] ?? []).concat([toplevel]);
+    }
+
+    return groups;
+}
+
 // What a click on a running application does: its only window is toggled,
 // several windows are cycled through.
 function clickAction(appToplevels) {
@@ -88,4 +101,10 @@ function clickAction(appToplevels) {
 
     const next = (current + 1) % appToplevels.length;
     return { toplevel: appToplevels[next], minimize: next === current };
+}
+
+// Window to focus when an application is opened again, e.g. from the
+// launcher. Unlike clickAction() it never minimizes or cycles.
+function focusTarget(appToplevels) {
+    return appToplevels.find(t => t.activated && !t.minimized) ?? clickAction(appToplevels).toplevel;
 }

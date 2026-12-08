@@ -6,8 +6,6 @@ import Quickshell
 import Fluid as MD
 
 import qs.Theme
-import qs.Components
-import "AppLauncher.js" as AppLauncher
 
 ShelfDelegate {
     id: control
@@ -23,44 +21,13 @@ ShelfDelegate {
         Accessible.ignored: true
     }
 
-    onClicked: popup.visible = !popup.visible
+    onClicked: launcher.visible = !launcher.visible
 
-    ContextMenu {
-        id: popup
+    Launcher {
+        id: launcher
 
-        popupCatcher: shelfWindow.popupCatcher
         anchor.item: control
-        anchor.edges: Edges.Top | Edges.Left
-        anchor.gravity: Edges.Top | Edges.Right
-        implicitWidth: 320
-        implicitHeight: 420
-        contentPadding: 8
-        contentSpacing: 0
-
-        ListView {
-            width: parent.width
-            height: popup.implicitHeight - popup.contentPadding * 2
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-
-            model: ScriptModel {
-                values: AppLauncher.listEntries(DesktopEntries.applications.values)
-            }
-
-            delegate: MD.MenuItem {
-                required property DesktopEntry modelData
-
-                width: ListView.view.width
-                text: modelData?.name ?? ""
-                icon.source: modelData ? Quickshell.iconPath(modelData.icon, true) : ""
-                onTriggered: {
-                    const command = AppLauncher.buildCommand(modelData);
-                    if (command)
-                        Quickshell.execDetached(command);
-
-                    popup.visible = false;
-                }
-            }
-        }
+        popupCatcher: shelfWindow.popupCatcher
+        availableHeight: (shelfWindow.screen?.height ?? 0) - Theme.shelfHeight
     }
 }

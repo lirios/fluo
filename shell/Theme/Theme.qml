@@ -13,4 +13,11 @@ Singleton {
     // How far icons rise above the shelf while their app starts
     readonly property real shelfBounceHeight: shelfHeight / 2
     readonly property real statusAreaIconSize: MD.Tokens.iconButton.iconSizeExtraSmall
+
+    readonly property real launcherIconSize: 48
+    readonly property int launcherColumns: 5
+    readonly property int launcherMaxRows: 5
+    // 600 wide popup, less its padding
+    readonly property real launcherWidth: 552
+    readonly property real launcherCellHeight: 112
 }
