@@ -9,7 +9,7 @@ use std::{
 };
 
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_pointer,
@@ -79,6 +79,11 @@ pub(super) struct Popup {
 }
 
 impl Popup {
+    /// Object id of the surface, which the compositor uses too.
+    pub(super) fn surface_id(&self) -> u32 {
+        self.surface.id().protocol_id()
+    }
+
     pub(super) fn destroy(self) {
         self.popup.destroy();
         self.xdg.destroy();

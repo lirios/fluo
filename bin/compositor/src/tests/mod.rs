@@ -11,7 +11,7 @@ use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 use smithay::{
     backend::input::{ButtonState, InputEvent, KeyState},
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::wayland_server::Display,
+    reexports::wayland_server::{Display, Resource},
     utils::{Logical, Point, Rectangle},
 };
 use wayland_protocols::xdg::{
@@ -640,8 +640,6 @@ fn alt_tab_dismisses_a_menu_with_its_submenu() {
     let serial = harness.client.recorded.button_serial.unwrap();
     let menu = harness.client.menu(&second_surface.xdg, serial);
     harness.roundtrip();
-    harness.click(location);
-    let serial = harness.client.recorded.button_serial.unwrap();
     let _submenu = harness.client.menu(&menu.xdg, serial);
     harness.roundtrip();
     let keyboard = harness.aurora.seat.get_keyboard().unwrap();
@@ -652,4 +650,40 @@ fn alt_tab_dismisses_a_menu_with_its_submenu() {
     assert_eq!(harness.client.recorded.dismissed_popups, 2);
     assert!(!keyboard.is_grabbed());
     assert_eq!(keyboard.current_focus(), first.surface());
+}
+
+/// Whether the keyboard is grabbed by a menu and focused on it.
+fn holds_keyboard(harness: &Harness, menu: &client::Popup) -> bool {
+    let keyboard = harness.aurora.seat.get_keyboard().unwrap();
+    let focus = keyboard
+        .current_focus()
+        .map(|focus| focus.id().protocol_id());
+    keyboard.is_grabbed() && focus == Some(menu.surface_id())
+}
+
+// Submenus opened by hovering reuse the serial of the click that opened the menu
+#[test]
+fn submenus_sharing_a_serial_keep_the_keyboard() {
+    let mut harness = Harness::new();
+    let (surface, window) = harness.open(false);
+    harness.click(harness.geometry(&window).loc + Point::from((50, 50)));
+    let serial = harness.client.recorded.button_serial.unwrap();
+
+    let menu = harness.client.menu(&surface.xdg, serial);
+    harness.roundtrip();
+    assert!(holds_keyboard(&harness, &menu));
+    let submenu = harness.client.menu(&menu.xdg, serial);
+    harness.roundtrip();
+    assert!(holds_keyboard(&harness, &submenu));
+    let nested = harness.client.menu(&submenu.xdg, serial);
+    harness.roundtrip();
+    assert!(holds_keyboard(&harness, &nested));
+
+    // Closing a submenu hands the keyboard back to its parent
+    nested.destroy();
+    harness.roundtrip();
+    harness.aurora.popups.cleanup();
+    harness.key(KEY_A, KeyState::Pressed);
+    harness.key(KEY_A, KeyState::Released);
+    assert!(holds_keyboard(&harness, &submenu));
 }
