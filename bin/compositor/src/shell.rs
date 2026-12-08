@@ -83,6 +83,8 @@ impl Shell {
         command
             .arg("-p")
             .arg(&self.shell_path)
+            // The shell ends the session by terminating this process
+            .env("FLUO_COMPOSITOR_PID", std::process::id().to_string())
             // Connect to the private socket instead of the public one
             .env("WAYLAND_SOCKET", fd.to_string())
             // Apps launched by the shell inherit this and must connect to Fluo, not the parent session

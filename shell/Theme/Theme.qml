@@ -14,6 +14,11 @@ Singleton {
     readonly property real shelfBounceHeight: shelfHeight / 2
     readonly property real statusAreaIconSize: MD.Tokens.iconButton.iconSizeExtraSmall
 
+    readonly property real statusPillHeight: 40
+    readonly property real quickSettingsWidth: 360
+    readonly property real calendarWidth: 328
+    readonly property real notificationListMaxHeight: 480
+
     readonly property real launcherIconSize: 48
     readonly property int launcherColumns: 5
     readonly property int launcherMaxRows: 5

@@ -8,6 +8,7 @@ import Quickshell.Wayland
 import Fluid as MD
 
 import qs.Components
+import qs.Modules.StatusArea
 import qs.Theme
 
 Variants {
@@ -58,8 +59,9 @@ Variants {
                     Layout.fillHeight: true
                 }
 
-                ShelfStatusArea {
+                StatusArea {
                     Layout.alignment: Qt.AlignRight
+                    availableHeight: (shelfWindow.screen?.height ?? 0) - Theme.shelfHeight
                     Layout.leftMargin: Theme.shelfPadding
                     Layout.rightMargin: Theme.shelfPadding
                 }

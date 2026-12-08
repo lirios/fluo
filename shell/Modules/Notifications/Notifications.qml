@@ -12,24 +12,6 @@ import Fluid as MD
 import qs.Components
 
 Scope {
-    NotificationServer {
-        id: server
-
-        actionsSupported: true
-        actionIconsSupported: true
-        bodySupported: true
-        bodyMarkupSupported: true
-        bodyImagesSupported: true
-        bodyHyperlinksSupported: true
-        imageSupported: true
-        persistenceSupported: false
-        inlineReplySupported: true
-
-        onNotification: notification => {
-            notification.tracked = true;
-        }
-    }
-
     PanelWindow {
         anchors {
             top: true
@@ -83,7 +65,9 @@ Scope {
             // Disable manual scrolling
             interactive: false
 
-            model: server.trackedNotifications
+            model: ScriptModel {
+                values: NotificationState.popups
+            }
 
             delegate: NotificationsCard {
                 required property Notification modelData

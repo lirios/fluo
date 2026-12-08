@@ -96,10 +96,9 @@ MD.Card {
         id: expireTimer
 
         interval: card.expireTimeout < 0 ? card.defaultExpireTimeout : card.expireTimeout
-        running: card.expireTimeout >= 0
         onTriggered: {
             if (notification)
-                notification.expire();
+                NotificationState.hidePopup(notification);
         }
     }
 
@@ -108,7 +107,7 @@ MD.Card {
         onHoveredChanged: {
             if (hovered)
                 expireTimer.stop();
-            else if (!removeAnim.running)
+            else if (!removeAnim.running && card.expireTimeout !== 0)
                 expireTimer.restart();
         }
     }
@@ -220,7 +219,9 @@ MD.Card {
         card.scale = 0.92;
         card.opacity = 0.0;
         addAnim.start();
-        expireTimer.start();
+        // A timeout of zero means that the popup stays until dismissed
+        if (card.expireTimeout !== 0)
+            expireTimer.start();
     }
     ListView.onRemove: {
         expireTimer.stop();

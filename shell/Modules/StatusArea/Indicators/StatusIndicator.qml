@@ -31,6 +31,7 @@ Row {
     MD.Label {
         id: label
 
+        typescale: MD.Tokens.typescale.labelLarge
         color: root.color
         visible: text !== ""
         Accessible.ignored: true
