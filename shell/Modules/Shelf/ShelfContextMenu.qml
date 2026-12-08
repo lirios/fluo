@@ -21,7 +21,7 @@ ContextMenu {
 
     anchor.edges: Edges.Top
     anchor.gravity: Edges.Top
-    implicitWidth: 220
+    menuWidth: 220
     contentPadding: 8
     contentSpacing: 2
 
