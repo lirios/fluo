@@ -72,11 +72,12 @@ impl RestartPolicy {
 }
 
 impl Shell {
-    fn spawn(&mut self) -> io::Result<()> {
+    // A restarted shell must put the lock screen back if the session is locked
+    fn spawn(&mut self, locked: bool) -> io::Result<()> {
         // The shell gets its own connection instead of the public listening socket
         let (server, client) = UnixStream::pair()?;
         self.display
-            .insert_client(server, Arc::new(ClientState::default()))?;
+            .insert_client(server, Arc::new(ClientState::shell()))?;
         let fd = client.as_raw_fd();
         let mut command = Command::new("quickshell");
         command
@@ -92,6 +93,8 @@ impl Shell {
             .env("QT_QPA_PLATFORM", "wayland")
             // Unset the notification socket so that apps launched by the shell don't send notifications to the parent session
             .env_remove("NOTIFY_SOCKET")
+            // Read once by the shell when it starts
+            .env("FLUO_SESSION_LOCKED", if locked { "1" } else { "0" })
             .stdin(Stdio::null());
         // SAFETY: only async-signal-safe fcntl runs between fork and exec
         unsafe {
@@ -123,9 +126,9 @@ impl Shell {
         TimeoutAction::ToDuration(delay)
     }
 
-    fn tick(&mut self) -> TimeoutAction {
+    fn tick(&mut self, locked: bool) -> TimeoutAction {
         let Some(child) = self.child.as_mut() else {
-            return match self.spawn() {
+            return match self.spawn(locked) {
                 Ok(()) => TimeoutAction::ToDuration(POLL_INTERVAL),
                 Err(error) => {
                     eprintln!("Could not start quickshell: {error}");
@@ -196,6 +199,7 @@ pub(crate) fn supervise<D: 'static>(
     handle: &LoopHandle<'static, D>,
     display: DisplayHandle,
     socket_name: OsString,
+    is_locked: impl Fn(&mut D) -> bool + 'static,
 ) -> Result<(), Box<dyn Error>> {
     update_activation_environment(&socket_name);
     let mut shell = Shell {
@@ -205,7 +209,9 @@ pub(crate) fn supervise<D: 'static>(
         child: None,
         restarts: RestartPolicy::default(),
     };
-    handle.insert_source(Timer::immediate(), move |_, _, _| shell.tick())?;
+    handle.insert_source(Timer::immediate(), move |_, _, data| {
+        shell.tick(is_locked(data))
+    })?;
     Ok(())
 }
 

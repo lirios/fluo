@@ -37,6 +37,109 @@ pub(crate) fn resize_cursor(edges: Edges) -> CursorIcon {
     }
 }
 
+/// Swallows every pointer event. Set while taking the pointer away from a client,
+/// so that it gets nothing but the leave event.
+pub(crate) struct DetachGrab(pub(crate) GrabStartData<Aurora>);
+
+impl PointerGrab<Aurora> for DetachGrab {
+    fn motion(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: Focused,
+        _: &MotionEvent,
+    ) {
+    }
+
+    fn relative_motion(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: Focused,
+        _: &RelativeMotionEvent,
+    ) {
+    }
+
+    fn button(&mut self, _: &mut Aurora, _: &mut PointerInnerHandle<'_, Aurora>, _: &ButtonEvent) {}
+
+    fn axis(&mut self, _: &mut Aurora, _: &mut PointerInnerHandle<'_, Aurora>, _: AxisFrame) {}
+
+    // Ends the group of events holding the leave
+    fn frame(&mut self, data: &mut Aurora, handle: &mut PointerInnerHandle<'_, Aurora>) {
+        handle.frame(data);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GestureSwipeBeginEvent,
+    ) {
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GestureSwipeUpdateEvent,
+    ) {
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GestureSwipeEndEvent,
+    ) {
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GesturePinchBeginEvent,
+    ) {
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GesturePinchUpdateEvent,
+    ) {
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GesturePinchEndEvent,
+    ) {
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GestureHoldBeginEvent,
+    ) {
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        _: &mut Aurora,
+        _: &mut PointerInnerHandle<'_, Aurora>,
+        _: &GestureHoldEndEvent,
+    ) {
+    }
+
+    fn start_data(&self) -> &GrabStartData<Aurora> {
+        &self.0
+    }
+
+    fn unset(&mut self, _: &mut Aurora) {}
+}
+
 /// Client size after dragging `edges` by `delta`, within the client's size limits.
 fn resized(
     initial: Size<i32, Logical>,

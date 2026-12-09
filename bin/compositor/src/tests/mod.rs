@@ -5,6 +5,7 @@
 
 mod client;
 mod input;
+mod session_lock;
 
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 
@@ -48,6 +49,15 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::with_client(ClientState::default())
+    }
+
+    /// A harness whose client is trusted like the shell.
+    fn shell() -> Self {
+        Self::with_client(ClientState::shell())
+    }
+
+    fn with_client(client_state: ClientState) -> Self {
         let display = Display::new().unwrap();
         let mut aurora = Aurora::new(&display.handle()).unwrap();
         let output = Output::new(
@@ -67,33 +77,35 @@ impl Harness {
         output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
         aurora.space.map_output(&output, (0, 0));
 
-        let (server, socket) = UnixStream::pair().unwrap();
-        display
-            .handle()
-            .insert_client(server, Arc::new(ClientState::default()))
-            .unwrap();
         let mut harness = Self {
             display,
             aurora,
-            client: Client::new(socket),
+            client: Client::new(UnixStream::pair().unwrap().0),
             time: 0,
         };
+        harness.connect(client_state);
+        harness
+    }
+
+    /// Replace the client with a new one, disconnecting the old one.
+    fn connect(&mut self, client_state: ClientState) {
+        let (server, socket) = UnixStream::pair().unwrap();
+        self.display
+            .handle()
+            .insert_client(server, Arc::new(client_state))
+            .unwrap();
         // Binding blocks on the server, so it runs while the server is dispatched
-        let mut client = std::mem::replace(
-            &mut harness.client,
-            Client::new(UnixStream::pair().unwrap().0),
-        );
+        let mut client = Client::new(socket);
         let binding = thread::spawn(move || {
             client.bind();
             client
         });
         while !binding.is_finished() {
-            harness.serve();
+            self.serve();
             thread::yield_now();
         }
-        harness.client = binding.join().unwrap();
-        harness.roundtrip();
-        harness
+        self.client = binding.join().unwrap();
+        self.roundtrip();
     }
 
     fn serve(&mut self) {
@@ -192,6 +204,24 @@ impl Harness {
         self.motion(from + Point::from(by));
         self.button(ButtonState::Released);
         self.roundtrip();
+    }
+
+    /// Send a touch event for the only finger, and the frame ending it.
+    fn touch(
+        &mut self,
+        event: fn(input::Touch) -> InputEvent<Backend>,
+        location: impl Into<Point<i32, Logical>>,
+    ) {
+        let location = location.into();
+        self.time += 1;
+        let touch = || input::Touch {
+            x: location.x as f64,
+            y: location.y as f64,
+            time: self.time,
+        };
+        self.aurora.process_input::<Backend>(event(touch()));
+        self.aurora
+            .process_input::<Backend>(InputEvent::TouchFrame { event: touch() });
     }
 
     fn key(&mut self, code: u32, state: KeyState) {

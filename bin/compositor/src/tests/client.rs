@@ -12,10 +12,15 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_pointer,
-        wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm, wl_shm_pool::WlShmPool,
-        wl_surface::WlSurface,
+        wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_output,
+        wl_pointer, wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm, wl_shm_pool::WlShmPool,
+        wl_surface::WlSurface, wl_touch,
     },
+};
+use wayland_protocols::ext::session_lock::v1::client::{
+    ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+    ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
+    ext_session_lock_v1::{self, ExtSessionLockV1},
 };
 use wayland_protocols::xdg::{
     decoration::zv1::client::{
@@ -55,6 +60,11 @@ pub(super) struct Toplevel {
 pub(super) struct Recorded {
     pub(super) toplevels: Vec<Toplevel>,
     pub(super) keys: Vec<u32>,
+    /// Every input event with the id of the surface it was sent to.
+    pub(super) input: Vec<(u32, &'static str)>,
+    keyboard_focus: u32,
+    pointer_focus: u32,
+    touches: Vec<(i32, u32)>,
     /// Task bar handles, in the order the windows were created.
     pub(super) handles: Vec<ZwlrForeignToplevelHandleV1>,
     pub(super) button_serial: Option<u32>,
@@ -62,6 +72,11 @@ pub(super) struct Recorded {
     pub(super) layer_size: (u32, u32),
     /// How many popups the compositor dismissed.
     pub(super) dismissed_popups: usize,
+    /// How many locks were confirmed, and how many refused.
+    pub(super) locked: usize,
+    pub(super) refused_locks: usize,
+    /// Size of the latest lock surface configure.
+    pub(super) lock_size: (u32, u32),
     pub(super) synced: bool,
 }
 
@@ -106,6 +121,9 @@ struct Globals {
     wm_base: XdgWmBase,
     decorations: ZxdgDecorationManagerV1,
     layer_shell: ZwlrLayerShellV1,
+    output: wl_output::WlOutput,
+    /// Only offered to the shell.
+    lock_manager: Option<ExtSessionLockManagerV1>,
 }
 
 impl Client {
@@ -127,6 +145,7 @@ impl Client {
         let seat: WlSeat = list.bind(&qh, 1..=7, ()).unwrap();
         seat.get_keyboard(&qh, ());
         seat.get_pointer(&qh, ());
+        seat.get_touch(&qh, ());
         self.seat = Some(seat);
         self.globals = Some(Globals {
             compositor: list.bind(&qh, 1..=5, ()).unwrap(),
@@ -134,6 +153,8 @@ impl Client {
             wm_base: list.bind(&qh, 1..=5, ()).unwrap(),
             decorations: list.bind(&qh, 1..=1, ()).unwrap(),
             layer_shell: list.bind(&qh, 1..=4, ()).unwrap(),
+            output: list.bind(&qh, 1..=4, ()).unwrap(),
+            lock_manager: list.bind(&qh, 1..=1, ()).ok(),
         });
         self.queue = Some(queue);
         self.list = Some(list);
@@ -178,6 +199,26 @@ impl Client {
         );
         pool.destroy();
         buffer
+    }
+
+    pub(super) fn can_lock(&self) -> bool {
+        self.globals().lock_manager.is_some()
+    }
+
+    pub(super) fn lock(&self) -> ExtSessionLockV1 {
+        let manager = self.globals().lock_manager.as_ref().unwrap();
+        manager.lock(&self.qh(), ())
+    }
+
+    pub(super) fn lock_surface(
+        &self,
+        lock: &ExtSessionLockV1,
+    ) -> (WlSurface, ExtSessionLockSurfaceV1) {
+        let qh = self.qh();
+        let globals = self.globals();
+        let surface = globals.compositor.create_surface(&qh, ());
+        let role = lock.get_lock_surface(&surface, &globals.output, &qh, ());
+        (surface, role)
     }
 
     /// Create a toplevel and do its initial commit.
@@ -289,6 +330,44 @@ impl Client {
     }
 }
 
+impl Dispatch<ExtSessionLockV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ExtSessionLockV1,
+        event: ext_session_lock_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_session_lock_v1::Event::Locked => state.locked += 1,
+            ext_session_lock_v1::Event::Finished => state.refused_locks += 1,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtSessionLockSurfaceV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &ExtSessionLockSurfaceV1,
+        event: ext_session_lock_surface_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let ext_session_lock_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            state.lock_size = (width, height);
+            proxy.ack_configure(serial);
+        }
+    }
+}
+
 impl Dispatch<XdgPopup, ()> for Recorded {
     fn event(
         state: &mut Self,
@@ -374,8 +453,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Recorded {
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key { key, .. } = event {
-            state.keys.push(key);
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => {
+                state.keyboard_focus = surface.id().protocol_id();
+            }
+            wl_keyboard::Event::Leave { .. } => state.keyboard_focus = 0,
+            wl_keyboard::Event::Key { key, .. } => {
+                state.keys.push(key);
+                state.input.push((state.keyboard_focus, "key"));
+            }
+            _ => {}
         }
     }
 }
@@ -389,8 +476,55 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Recorded {
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button { serial, .. } = event {
-            state.button_serial = Some(serial);
+        let name = match event {
+            wl_pointer::Event::Enter { surface, .. } => {
+                state.pointer_focus = surface.id().protocol_id();
+                "enter"
+            }
+            wl_pointer::Event::Motion { .. } => "motion",
+            wl_pointer::Event::Button { serial, .. } => {
+                state.button_serial = Some(serial);
+                "button"
+            }
+            wl_pointer::Event::Axis { .. } => "axis",
+            wl_pointer::Event::Leave { .. } => {
+                state.pointer_focus = 0;
+                return;
+            }
+            _ => return,
+        };
+        state.input.push((state.pointer_focus, name));
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        let of = |touches: &[(i32, u32)], id| {
+            let found = touches.iter().find(|(slot, _)| *slot == id);
+            found.map_or(0, |(_, surface)| *surface)
+        };
+        match event {
+            wl_touch::Event::Down { surface, id, .. } => {
+                let surface = surface.id().protocol_id();
+                state.touches.push((id, surface));
+                state.input.push((surface, "down"));
+            }
+            wl_touch::Event::Motion { id, .. } => {
+                state.input.push((of(&state.touches, id), "touch motion"));
+            }
+            wl_touch::Event::Up { id, .. } => {
+                state.input.push((of(&state.touches, id), "up"));
+                state.touches.retain(|(slot, _)| *slot != id);
+            }
+            wl_touch::Event::Cancel => state.touches.clear(),
+            _ => {}
         }
     }
 }
@@ -461,6 +595,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for Recorded {
 }
 
 delegate_noop!(Recorded: ignore WlCompositor);
+delegate_noop!(Recorded: ignore wl_output::WlOutput);
+delegate_noop!(Recorded: ignore ExtSessionLockManagerV1);
 delegate_noop!(Recorded: ignore WlSurface);
 delegate_noop!(Recorded: ignore WlSeat);
 delegate_noop!(Recorded: ignore wl_shm::WlShm);

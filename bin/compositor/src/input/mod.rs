@@ -26,6 +26,8 @@ use crate::{
 
 /// What is under a point of the output.
 pub(crate) enum Target {
+    /// The lock screen, the only target while the session is locked.
+    Lock(WlSurface, Point<f64, Logical>),
     Layer(LayerSurface, WlSurface, Point<f64, Logical>),
     Window(Window, WlSurface, Point<f64, Logical>),
     Decoration(Window, Part),
@@ -35,9 +37,9 @@ impl Target {
     /// The surface that receives pointer and touch events, and its global location.
     pub(crate) fn surface(&self) -> Option<(WlSurface, Point<f64, Logical>)> {
         match self {
-            Target::Layer(_, surface, origin) | Target::Window(_, surface, origin) => {
-                Some((surface.clone(), *origin))
-            }
+            Target::Lock(surface, origin)
+            | Target::Layer(_, surface, origin)
+            | Target::Window(_, surface, origin) => Some((surface.clone(), *origin)),
             Target::Decoration(..) => None,
         }
     }
@@ -85,6 +87,9 @@ impl Aurora {
 
     /// Hit test in the same front to back order the output is rendered in.
     pub(crate) fn target_at(&self, location: Point<f64, Logical>) -> Option<Target> {
+        if self.is_locked() {
+            return self.lock_target(location);
+        }
         let above_windows: &[Layer] = if self.fullscreen_window().is_some() {
             &[Layer::Overlay]
         } else {
@@ -107,7 +112,7 @@ impl Aurora {
             InputEvent::TouchMotion { event, .. } => self.touch_motion::<B>(event),
             InputEvent::TouchUp { event, .. } => self.touch_up::<B>(event),
             InputEvent::TouchFrame { .. } => self.seat.get_touch().unwrap().frame(self),
-            InputEvent::TouchCancel { .. } => self.seat.get_touch().unwrap().cancel(self),
+            InputEvent::TouchCancel { .. } => self.cancel_touches(),
             _ => {}
         }
     }

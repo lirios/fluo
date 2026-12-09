@@ -41,6 +41,17 @@ pub(crate) struct PointerState {
     last_titlebar_click: Option<(Window, u32)>,
 }
 
+impl PointerState {
+    /// Forget about a click in progress and the compositor's cursor.
+    pub(crate) fn reset(&mut self) {
+        if let Some((window, _)) = self.pressed.take() {
+            window.update_state(|state| state.pressed = None);
+        }
+        self.cursor = None;
+        self.last_titlebar_click = None;
+    }
+}
+
 impl Aurora {
     /// Update the cursor shape and button highlight for what is under the pointer.
     fn update_decoration_hover(&mut self, target: Option<&Target>) {
@@ -64,7 +75,7 @@ impl Aurora {
         }
     }
 
-    fn move_pointer(&mut self, location: Point<f64, Logical>, time: u32) {
+    pub(crate) fn move_pointer(&mut self, location: Point<f64, Logical>, time: u32) {
         let pointer = self.seat.get_pointer().unwrap();
         let target = self.target_at(location);
         self.update_decoration_hover(target.as_ref());
@@ -114,6 +125,8 @@ impl Aurora {
                     self.set_keyboard_focus(Some(layer.wl_surface().clone()));
                 }
             }
+            // The lock surface already has the keyboard
+            Some(Target::Lock(..)) => {}
             None => self.set_keyboard_focus(None),
         }
     }

@@ -70,6 +70,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
             output.set_preferred(mode);
             layer_map_for_output(&output).arrange();
             runtime.aurora.rearrange_windows();
+            runtime.aurora.configure_lock_surface();
             runtime.redraw = true;
         }
         WinitEvent::Input(event) => {
@@ -96,7 +97,12 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         "Fluo listening on WAYLAND_DISPLAY={}",
         socket_name.to_string_lossy()
     );
-    shell::supervise(&handle, display_handle, socket_name)?;
+    shell::supervise(
+        &handle,
+        display_handle,
+        socket_name,
+        |runtime: &mut Runtime<GraphicsBackend>| runtime.aurora.is_locked(),
+    )?;
     runtime::run(event_loop, runtime, |backend| {
         backend.window().request_redraw()
     })
@@ -111,6 +117,8 @@ fn render(
     let backend = &mut runtime.backend;
     let size = backend.window_size();
     if size.w == 0 || size.h == 0 {
+        // Nothing of the session can be seen
+        runtime.aurora.confirm_lock();
         return Ok(());
     }
 
@@ -126,10 +134,11 @@ fn render(
             &mut framebuffer,
             0,
             &elements,
-            [0.08, 0.09, 0.13, 1.0],
+            state.clear_color(),
         )?;
     }
     backend.submit(None)?;
+    state.confirm_lock();
     update_cursor(backend, state);
     state.send_frames(output, start.elapsed());
     // Nothing else may ask for the next frame of an animation

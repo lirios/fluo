@@ -12,7 +12,8 @@ import Fluo.Services.AccountsService
 Singleton {
     id: lockScreenState
 
-    property bool locked: false
+    // Kept when the shell reloads
+    property alias locked: persisted.locked
     readonly property bool authenticating: pam.active
     property bool failed: false
     readonly property string errorMessage: failed ? private.lastErrorMessage : ""
@@ -23,6 +24,30 @@ Singleton {
     readonly property real avatarSeed: Math.random()
 
     signal unlocked
+
+    PersistentProperties {
+        id: persisted
+
+        reloadableId: "lockScreenState"
+
+        // Whether the session is currently locked
+        property bool locked: false
+
+        // Whether the shell has started before, which a reload has
+        property bool started: false
+    }
+
+    // The compositor stays locked if the shell goes away, so a restarted shell
+    // locks again when the compositor says so. Only the first start does: a
+    // reload keeps the state it had. This runs once the state is restored, since
+    // the lock must not be asked for and then undone.
+    Component.onCompleted: Qt.callLater(() => {
+        if (persisted.started)
+            return;
+        persisted.started = true;
+        if (Quickshell.env("FLUO_SESSION_LOCKED") === "1")
+            lockScreenState.lock();
+    })
 
     QtObject {
         id: private

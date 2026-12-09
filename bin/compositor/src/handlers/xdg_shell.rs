@@ -70,6 +70,11 @@ impl Aurora {
         seat: Seat<Self>,
         serial: Serial,
     ) {
+        // Nothing in the session may take the input from the lock screen
+        if self.is_locked() {
+            surface.send_popup_done();
+            return;
+        }
         let kind = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&kind) else {
             return;

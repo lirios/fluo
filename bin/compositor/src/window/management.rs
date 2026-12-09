@@ -148,9 +148,10 @@ impl Aurora {
         }
     }
 
-    /// Send keyboard focus to `surface`, unless an exclusive layer surface holds it.
+    /// Send keyboard focus to `surface`, unless the lock screen or an exclusive
+    /// layer surface holds it.
     pub(crate) fn set_keyboard_focus(&mut self, surface: Option<WlSurface>) {
-        if self.exclusive_layer().is_some() {
+        if self.is_locked() || self.exclusive_layer().is_some() {
             return;
         }
         let keyboard = self.seat.get_keyboard().unwrap();
@@ -324,6 +325,9 @@ impl Aurora {
 
     /// Give exclusive layer surfaces the keyboard, and take it back once they are gone.
     pub(crate) fn refresh_layer_focus(&mut self) {
+        if self.is_locked() {
+            return;
+        }
         let keyboard = self.seat.get_keyboard().unwrap();
         if let Some(surface) = self.exclusive_layer() {
             if keyboard.current_focus().as_ref() != Some(&surface) {

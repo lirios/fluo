@@ -85,8 +85,9 @@ impl Aurora {
                         false => FilterResult::Forward,
                     };
                 }
-                // Exclusive layer surfaces, such as launchers, get every key
-                if aurora.layer_has_focus {
+                // The lock screen and exclusive layer surfaces, such as launchers,
+                // get every key
+                if aurora.is_locked() || aurora.layer_has_focus {
                     return FilterResult::Forward;
                 }
                 match handle
@@ -191,7 +192,7 @@ impl Aurora {
         self.switcher = Some(switcher);
     }
 
-    fn finish_switch(&mut self) {
+    pub(crate) fn finish_switch(&mut self) {
         if let Some(switcher) = self.switcher.take() {
             if let Some(window) = switcher.windows.get(switcher.selected) {
                 self.activate_window(window);

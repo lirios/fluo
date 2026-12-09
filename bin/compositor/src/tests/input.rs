@@ -5,7 +5,8 @@
 
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, DeviceCapability, Event, InputBackend, KeyState,
-    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, UnusedEvent,
+    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, TouchDownEvent,
+    TouchEvent, TouchFrameEvent, TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
 };
 
 pub(super) struct Backend;
@@ -116,6 +117,43 @@ impl AbsolutePositionEvent<Backend> for Motion {
 
 impl PointerMotionAbsoluteEvent<Backend> for Motion {}
 
+/// A finger in output coordinates.
+pub(super) struct Touch {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) time: u32,
+}
+event!(Touch);
+
+impl AbsolutePositionEvent<Backend> for Touch {
+    fn x(&self) -> f64 {
+        self.x
+    }
+
+    fn y(&self) -> f64 {
+        self.y
+    }
+
+    fn x_transformed(&self, _width: i32) -> f64 {
+        self.x
+    }
+
+    fn y_transformed(&self, _height: i32) -> f64 {
+        self.y
+    }
+}
+
+impl TouchEvent<Backend> for Touch {
+    fn slot(&self) -> TouchSlot {
+        Some(0).into()
+    }
+}
+
+impl TouchDownEvent<Backend> for Touch {}
+impl TouchMotionEvent<Backend> for Touch {}
+impl TouchUpEvent<Backend> for Touch {}
+impl TouchFrameEvent<Backend> for Touch {}
+
 impl InputBackend for Backend {
     type Device = TestDevice;
     type KeyboardKeyEvent = Key;
@@ -131,11 +169,11 @@ impl InputBackend for Backend {
     type GesturePinchEndEvent = UnusedEvent;
     type GestureHoldBeginEvent = UnusedEvent;
     type GestureHoldEndEvent = UnusedEvent;
-    type TouchDownEvent = UnusedEvent;
-    type TouchUpEvent = UnusedEvent;
-    type TouchMotionEvent = UnusedEvent;
+    type TouchDownEvent = Touch;
+    type TouchUpEvent = Touch;
+    type TouchMotionEvent = Touch;
     type TouchCancelEvent = UnusedEvent;
-    type TouchFrameEvent = UnusedEvent;
+    type TouchFrameEvent = Touch;
     type TabletToolAxisEvent = UnusedEvent;
     type TabletToolProximityEvent = UnusedEvent;
     type TabletToolTipEvent = UnusedEvent;

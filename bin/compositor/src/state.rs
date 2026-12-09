@@ -4,6 +4,7 @@
 use std::{collections::HashSet, error::Error};
 
 use smithay::{
+    backend::input::TouchSlot,
     desktop::{PopupManager, Space},
     input::{Seat, SeatState, keyboard::Keycode, pointer::CursorImageStatus},
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
@@ -14,6 +15,7 @@ use smithay::{
         foreign_toplevel_list::ForeignToplevelListState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
+        session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
             xdg::{PopupSurface, XdgShellState, decoration::XdgDecorationState},
@@ -23,7 +25,7 @@ use smithay::{
 };
 
 use crate::{
-    handlers::WlrForeignToplevelState,
+    handlers::{SessionLock, WlrForeignToplevelState, lock_manager},
     input::{PointerState, Switcher},
     window::Window,
 };
@@ -36,6 +38,7 @@ pub(crate) struct Aurora {
     pub(crate) foreign_toplevel_list: ForeignToplevelListState,
     pub(crate) wlr_foreign_toplevel: WlrForeignToplevelState,
     pub(crate) data_device: DataDeviceState,
+    pub(crate) session_lock: SessionLockManagerState,
     pub(crate) shm: ShmState,
     pub(crate) seats: SeatState<Self>,
     pub(crate) seat: Seat<Self>,
@@ -51,8 +54,12 @@ pub(crate) struct Aurora {
     pub(crate) dnd_icon: Option<WlSurface>,
     /// Keys taken by shortcuts, whose release is also kept from clients.
     pub(crate) suppressed_keys: HashSet<Keycode>,
+    /// Fingers currently on the screen.
+    pub(crate) touch_slots: HashSet<TouchSlot>,
     /// An exclusive layer surface holds the keyboard.
     pub(crate) layer_has_focus: bool,
+    /// Set while the session is locked.
+    pub(crate) lock: Option<SessionLock>,
 }
 
 impl Aurora {
@@ -74,6 +81,7 @@ impl Aurora {
             foreign_toplevel_list: ForeignToplevelListState::new::<Self>(display),
             wlr_foreign_toplevel: WlrForeignToplevelState::new(display),
             data_device: DataDeviceState::new::<Self>(display),
+            session_lock: lock_manager(display),
             shm: ShmState::new::<Self>(display, vec![]),
             seats,
             seat,
@@ -86,7 +94,9 @@ impl Aurora {
             cursor_status: CursorImageStatus::default_named(),
             dnd_icon: None,
             suppressed_keys: HashSet::new(),
+            touch_slots: HashSet::new(),
             layer_has_focus: false,
+            lock: None,
         })
     }
 }

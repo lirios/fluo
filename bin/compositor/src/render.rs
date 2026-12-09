@@ -158,6 +158,21 @@ impl Aurora {
             ));
         }
 
+        // Nothing of the session is drawn, even while there is no lock surface
+        if self.is_locked() {
+            if let Some(surface) = self.lock_surface() {
+                elements.extend(render_elements_from_surface_tree::<_, OutputElement>(
+                    renderer,
+                    &surface,
+                    (0, 0),
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                ));
+            }
+            return elements;
+        }
+
         // Animated windows pass over the panels to reach their icon
         let animated: Vec<_> = self
             .animated_windows()
@@ -211,16 +226,31 @@ impl Aurora {
         elements
     }
 
+    /// What shows where nothing is drawn.
+    pub(crate) fn clear_color(&self) -> [f32; 4] {
+        if self.is_locked() {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [0.08, 0.09, 0.13, 1.0]
+        }
+    }
+
     /// Tell visible clients that they may draw their next frame.
     pub(crate) fn send_frames(&self, output: &Output, time: Duration) {
+        for (surface, _) in self.pointer_surfaces() {
+            send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
+        }
+        if self.is_locked() {
+            if let Some(surface) = self.lock_surface() {
+                send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
+            }
+            return;
+        }
         for window in self.space.elements() {
             window.send_frame(output, time);
         }
         for layer in layer_map_for_output(output).layers() {
             layer.send_frame(output, time, None, |_, _| Some(output.clone()));
-        }
-        for (surface, _) in self.pointer_surfaces() {
-            send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
         }
     }
 }

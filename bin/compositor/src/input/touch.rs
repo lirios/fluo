@@ -5,7 +5,7 @@
 
 use smithay::{
     backend::input::{AbsolutePositionEvent, Event, InputBackend, TouchEvent},
-    input::touch::{DownEvent, MotionEvent, UpEvent},
+    input::touch::{DownEvent, MotionEvent, OrientationEvent, UpEvent},
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
@@ -24,6 +24,22 @@ impl Aurora {
         Some(event.position_transformed(geometry.size) + geometry.loc.to_f64())
     }
 
+    /// Take every finger away from the surface it went down on.
+    pub(crate) fn cancel_touches(&mut self) {
+        let touch = self.seat.get_touch().unwrap();
+        // Smithay's cancel skips a finger without events since the last frame,
+        // which would keep going to its surface. An orientation event counts as
+        // one and says nothing.
+        for slot in std::mem::take(&mut self.touch_slots) {
+            let event = OrientationEvent {
+                slot,
+                orientation: 0.0,
+            };
+            touch.orientation(self, &event);
+        }
+        touch.cancel(self);
+    }
+
     pub(super) fn touch_down<B: InputBackend>(&mut self, event: B::TouchDownEvent) {
         let Some(location) = self.touch_location::<B>(&event) else {
             return;
@@ -37,6 +53,7 @@ impl Aurora {
                 Button::Minimize => self.minimize_window(window),
             }
         }
+        self.touch_slots.insert(event.slot());
         let touch = self.seat.get_touch().unwrap();
         touch.down(
             self,
@@ -68,6 +85,7 @@ impl Aurora {
     }
 
     pub(super) fn touch_up<B: InputBackend>(&mut self, event: B::TouchUpEvent) {
+        self.touch_slots.remove(&event.slot());
         let touch = self.seat.get_touch().unwrap();
         touch.up(
             self,

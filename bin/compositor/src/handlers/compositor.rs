@@ -20,6 +20,21 @@ use crate::state::Aurora;
 #[derive(Default)]
 pub(crate) struct ClientState {
     compositor: CompositorClientState,
+    shell: bool,
+}
+
+impl ClientState {
+    /// The state of the shell's private connection, which may do more than others.
+    pub(crate) fn shell() -> Self {
+        Self {
+            shell: true,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn is_shell(&self) -> bool {
+        self.shell
+    }
 }
 
 impl ClientData for ClientState {
@@ -41,6 +56,7 @@ impl CompositorHandler for Aurora {
         // Added before any role, so that it runs before the hooks of the roles
         add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
             state.pre_commit_layer_surface(surface);
+            state.pre_commit_lock_surface(surface);
         });
     }
 
