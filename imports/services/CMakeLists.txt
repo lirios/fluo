@@ -43,3 +43,19 @@ liri_add_qml_module(fluocomputerserviceplugin
 )
 
 target_include_directories(fluocomputerserviceplugin PRIVATE computer)
+
+#
+# Fluo.Services.Brightness
+#
+
+liri_add_qml_module(fluobrightnessserviceplugin
+    URI Fluo.Services.Brightness
+    SOURCES
+        brightness/brightness.cpp brightness/brightness.h
+    LIBRARIES
+        Qt6::Core
+        Qt6::DBus
+        Qt6::Qml
+)
+
+target_include_directories(fluobrightnessserviceplugin PRIVATE brightness)
