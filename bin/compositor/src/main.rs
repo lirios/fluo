@@ -6,6 +6,7 @@ mod cursor;
 mod handlers;
 mod input;
 mod logind;
+mod power;
 mod ready;
 mod render;
 mod runtime;

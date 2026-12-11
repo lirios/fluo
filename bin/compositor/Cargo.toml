@@ -28,10 +28,13 @@ smithay = { version = "0.7", default-features = false, features = [
     "wayland_frontend",
 ] }
 xcursor = "0.3"
+# The Qt bridge is for QML; the compositor only reads settings
+settei = { git = "https://github.com/lirios/settei.git", default-features = false }
 # Version 5 like fluo-logind
 zbus = "5"
 
 [dev-dependencies]
+tempfile = "3"
 # Build screen modes without a GPU
 drm-ffi = "0.9"
 # A mock logind on a connection of its own, without a bus

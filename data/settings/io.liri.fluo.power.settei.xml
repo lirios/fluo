@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <enum id="io.liri.fluo.PowerButtonAction">
+    <value nick="interactive" value="0"/>
+    <value nick="suspend" value="1"/>
+    <value nick="hibernate" value="2"/>
+    <value nick="power-off" value="3"/>
+    <value nick="nothing" value="4"/>
+  </enum>
+  <enum id="io.liri.fluo.LidCloseAction">
+    <value nick="suspend" value="0"/>
+    <value nick="hibernate" value="1"/>
+    <value nick="lock" value="2"/>
+    <value nick="nothing" value="3"/>
+  </enum>
+  <schema id="io.liri.fluo.power" path="/io/liri/fluo/power/">
+    <key name="power-button-action" enum="io.liri.fluo.PowerButtonAction">
+      <default>interactive</default>
+      <summary>Power Button</summary>
+      <description>
+        What pressing the power button does.
+        Possible values are "interactive" (ask what to do), "suspend",
+        "hibernate", "power-off" or "nothing".
+      </description>
+    </key>
+    <key name="lid-close-action" enum="io.liri.fluo.LidCloseAction">
+      <default>suspend</default>
+      <summary>Lid Close Action</summary>
+      <description>
+        What closing the lid does on battery power. It does nothing while an
+        external screen is in use: the built-in screen is turned off instead.
+        Possible values are "suspend", "hibernate", "lock" or "nothing".
+      </description>
+    </key>
+    <key name="lid-close-action-on-ac" enum="io.liri.fluo.LidCloseAction">
+      <default>suspend</default>
+      <summary>Lid Close Action on AC</summary>
+      <description>
+        What closing the lid does while connected to the mains.
+        Possible values are "suspend", "hibernate", "lock" or "nothing".
+      </description>
+    </key>
+  </schema>
+</schemalist>

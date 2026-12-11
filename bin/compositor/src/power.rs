@@ -1,0 +1,403 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the power keys and the lid do, from the `io.liri.fluo.power` settings.
+//! See docs/architecture/compositor.md.
+
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use fluo_logind::power::Action;
+use settei::{
+    backends::Watch,
+    engine::{EngineError, SettingsEngine},
+    value::Value,
+};
+use smithay::reexports::calloop::channel::{self, Channel};
+
+use crate::{input::PowerKey, logind::Request};
+
+const SCHEMA: &str = "io.liri.fluo.power";
+
+/// Where the kernel lists the power supplies
+pub(crate) const POWER_SUPPLY: &str = "/sys/class/power_supply";
+
+/// What pressing the power button does
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PowerButton {
+    /// Asks what to do
+    Interactive,
+    Suspend,
+    Hibernate,
+    PowerOff,
+    Nothing,
+}
+
+impl PowerButton {
+    fn parse(nick: &str) -> Option<PowerButton> {
+        Some(match nick {
+            "interactive" => PowerButton::Interactive,
+            "suspend" => PowerButton::Suspend,
+            "hibernate" => PowerButton::Hibernate,
+            "power-off" => PowerButton::PowerOff,
+            "nothing" => PowerButton::Nothing,
+            _ => return None,
+        })
+    }
+}
+
+/// What closing the lid does
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LidClose {
+    Suspend,
+    Hibernate,
+    /// Locks the screen, which the shell does when logind asks the session to
+    Lock,
+    Nothing,
+}
+
+impl LidClose {
+    fn parse(nick: &str) -> Option<LidClose> {
+        Some(match nick {
+            "suspend" => LidClose::Suspend,
+            "hibernate" => LidClose::Hibernate,
+            "lock" => LidClose::Lock,
+            "nothing" => LidClose::Nothing,
+            _ => return None,
+        })
+    }
+}
+
+/// What the keys and the lid do. The default is the one of the schema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Policy {
+    power_button: PowerButton,
+    lid_close: LidClose,
+    lid_close_on_ac: LidClose,
+}
+
+impl Default for Policy {
+    fn default() -> Policy {
+        Policy {
+            power_button: PowerButton::Interactive,
+            lid_close: LidClose::Suspend,
+            lid_close_on_ac: LidClose::Suspend,
+        }
+    }
+}
+
+impl Policy {
+    /// Reads the settings. A key that has no valid value keeps its default.
+    fn read(engine: &SettingsEngine) -> Policy {
+        fn nick<T>(engine: &SettingsEngine, key: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
+            match engine.get(key) {
+                Ok(Value::String(nick)) => parse(&nick).or_else(|| {
+                    eprintln!("Ignoring the power setting {key}: unknown value {nick}");
+                    None
+                }),
+                Ok(_) => None,
+                Err(error) => {
+                    eprintln!("Could not read the power setting {key}: {error}");
+                    None
+                }
+            }
+        }
+        let default = Policy::default();
+        Policy {
+            power_button: nick(engine, "power-button-action", PowerButton::parse)
+                .unwrap_or(default.power_button),
+            lid_close: nick(engine, "lid-close-action", LidClose::parse)
+                .unwrap_or(default.lid_close),
+            lid_close_on_ac: nick(engine, "lid-close-action-on-ac", LidClose::parse)
+                .unwrap_or(default.lid_close_on_ac),
+        }
+    }
+
+    /// What a key asks of logind. Suspend and hibernate keys do what they say.
+    pub(crate) fn key(&self, key: PowerKey) -> Option<Request> {
+        match key {
+            PowerKey::Suspend => Some(Request::Power(Action::Suspend)),
+            PowerKey::Hibernate => Some(Request::Power(Action::Hibernate)),
+            PowerKey::Power => match self.power_button {
+                // The shell cannot be asked to show its power choices yet
+                PowerButton::Interactive | PowerButton::Suspend => {
+                    Some(Request::Power(Action::Suspend))
+                }
+                PowerButton::Hibernate => Some(Request::Power(Action::Hibernate)),
+                PowerButton::PowerOff => Some(Request::Power(Action::PowerOff)),
+                PowerButton::Nothing => None,
+            },
+        }
+    }
+
+    /// What a closed lid asks of logind: nothing when another screen is in
+    /// use, which only turns the built-in one off, or when the lid was
+    /// already closed at startup.
+    pub(crate) fn lid_closed(
+        &self,
+        docked: bool,
+        at_startup: bool,
+        on_ac: bool,
+    ) -> Option<Request> {
+        if docked || at_startup {
+            return None;
+        }
+        match if on_ac {
+            self.lid_close_on_ac
+        } else {
+            self.lid_close
+        } {
+            LidClose::Suspend => Some(Request::Power(Action::Suspend)),
+            LidClose::Hibernate => Some(Request::Power(Action::Hibernate)),
+            LidClose::Lock => Some(Request::LockSession),
+            LidClose::Nothing => None,
+        }
+    }
+}
+
+/// Whether the mains power the system, from the power supplies in `root`: one
+/// of the mains or USB type that is online.
+pub(crate) fn on_ac(root: &Path) -> bool {
+    let Ok(supplies) = fs::read_dir(root) else {
+        return false;
+    };
+    supplies.flatten().any(|supply| {
+        let read = |name: &str| fs::read_to_string(supply.path().join(name)).unwrap_or_default();
+        let kind = read("type");
+        let kind = kind.trim();
+        (kind == "Mains" || kind.starts_with("USB")) && read("online").trim() == "1"
+    })
+}
+
+/// The settings, which tell when they change for as long as they are held
+pub(crate) struct Settings {
+    engine: Arc<SettingsEngine>,
+    _watch: Watch,
+}
+
+impl Settings {
+    /// Opens the settings, and reads them. Changes come through the channel,
+    /// for [`Settings::read`] to read again.
+    pub(crate) fn load() -> Result<(Settings, Policy, Channel<()>), EngineError> {
+        Self::with_engine(SettingsEngine::new(SCHEMA, None)?)
+    }
+
+    fn with_engine(engine: SettingsEngine) -> Result<(Settings, Policy, Channel<()>), EngineError> {
+        let (sender, changes) = channel::channel();
+        // May be called from any thread, and must not block
+        let sender = Mutex::new(sender);
+        let watch = engine.watch(Arc::new(move |_key: &str| {
+            let _ = sender.lock().unwrap().send(());
+        }))?;
+        let policy = Policy::read(&engine);
+        Ok((
+            Settings {
+                engine: Arc::new(engine),
+                _watch: watch,
+            },
+            policy,
+            changes,
+        ))
+    }
+
+    pub(crate) fn read(&self) -> Policy {
+        Policy::read(&self.engine)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{os::unix::fs::symlink, time::Duration};
+
+    use settei::{backends::MemoryBackend, schema::CompiledSchemas};
+    use smithay::reexports::calloop::EventLoop;
+
+    use super::*;
+
+    const SUSPEND: Option<Request> = Some(Request::Power(Action::Suspend));
+    const HIBERNATE: Option<Request> = Some(Request::Power(Action::Hibernate));
+
+    fn engine() -> (SettingsEngine, Arc<MemoryBackend>) {
+        // The schema as installed
+        let schemas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/settings");
+        let schemas = CompiledSchemas::compile_dir(schemas, true).unwrap();
+        let backend = Arc::new(MemoryBackend::default());
+        let engine = SettingsEngine::with_backend(&schemas, SCHEMA, None, backend.clone()).unwrap();
+        (engine, backend)
+    }
+
+    fn set(engine: &SettingsEngine, key: &str, nick: &str) {
+        engine.set(key, &Value::String(nick.into())).unwrap();
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_default_policy() {
+        let (engine, _backend) = engine();
+        assert_eq!(Policy::read(&engine), Policy::default());
+    }
+
+    #[test]
+    fn settings_become_the_policy() {
+        let (engine, _backend) = engine();
+        set(&engine, "power-button-action", "power-off");
+        set(&engine, "lid-close-action", "hibernate");
+        set(&engine, "lid-close-action-on-ac", "lock");
+        assert_eq!(
+            Policy::read(&engine),
+            Policy {
+                power_button: PowerButton::PowerOff,
+                lid_close: LidClose::Hibernate,
+                lid_close_on_ac: LidClose::Lock,
+            }
+        );
+    }
+
+    #[test]
+    fn every_choice_of_the_schema_is_known() {
+        let (engine, _backend) = engine();
+        let choices = |key: &str| engine.key(key).unwrap().choices.clone().unwrap();
+        for nick in choices("power-button-action") {
+            assert!(PowerButton::parse(&nick).is_some(), "{nick}");
+        }
+        for nick in choices("lid-close-action") {
+            assert!(LidClose::parse(&nick).is_some(), "{nick}");
+        }
+        assert_eq!(
+            choices("lid-close-action"),
+            choices("lid-close-action-on-ac")
+        );
+    }
+
+    #[test]
+    fn suspend_and_hibernate_keys_ignore_the_power_button_setting() {
+        for power_button in [PowerButton::PowerOff, PowerButton::Nothing] {
+            let policy = Policy {
+                power_button,
+                ..Policy::default()
+            };
+            assert_eq!(policy.key(PowerKey::Suspend), SUSPEND);
+            assert_eq!(policy.key(PowerKey::Hibernate), HIBERNATE);
+        }
+    }
+
+    #[test]
+    fn the_power_button_follows_its_setting() {
+        let key = |power_button| {
+            Policy {
+                power_button,
+                ..Policy::default()
+            }
+            .key(PowerKey::Power)
+        };
+        assert_eq!(key(PowerButton::Suspend), SUSPEND);
+        assert_eq!(key(PowerButton::Hibernate), HIBERNATE);
+        assert_eq!(
+            key(PowerButton::PowerOff),
+            Some(Request::Power(Action::PowerOff))
+        );
+        assert_eq!(key(PowerButton::Nothing), None);
+        // Until the shell can be asked
+        assert_eq!(key(PowerButton::Interactive), SUSPEND);
+    }
+
+    #[test]
+    fn the_lid_follows_its_setting_on_battery_and_on_the_mains() {
+        let policy = Policy {
+            power_button: PowerButton::Interactive,
+            lid_close: LidClose::Hibernate,
+            lid_close_on_ac: LidClose::Lock,
+        };
+        assert_eq!(policy.lid_closed(false, false, false), HIBERNATE);
+        assert_eq!(
+            policy.lid_closed(false, false, true),
+            Some(Request::LockSession)
+        );
+        let nothing = Policy {
+            lid_close: LidClose::Nothing,
+            lid_close_on_ac: LidClose::Suspend,
+            ..policy
+        };
+        assert_eq!(nothing.lid_closed(false, false, false), None);
+        assert_eq!(nothing.lid_closed(false, false, true), SUSPEND);
+    }
+
+    #[test]
+    fn a_docked_or_already_closed_lid_asks_nothing() {
+        let policy = Policy::default();
+        assert_eq!(policy.lid_closed(false, false, false), SUSPEND);
+        for on_ac in [false, true] {
+            assert_eq!(policy.lid_closed(true, false, on_ac), None);
+            assert_eq!(policy.lid_closed(false, true, on_ac), None);
+            assert_eq!(policy.lid_closed(true, true, on_ac), None);
+        }
+    }
+
+    fn supply(root: &Path, name: &str, kind: &str, online: Option<&str>) {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("type"), format!("{kind}\n")).unwrap();
+        if let Some(online) = online {
+            fs::write(dir.join("online"), format!("{online}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_mains_online_mean_ac() {
+        let dir = tempfile::tempdir().unwrap();
+        // A battery has no online file, and is no reason either way
+        supply(dir.path(), "BAT0", "Battery", None);
+        assert!(!on_ac(dir.path()));
+        supply(dir.path(), "AC", "Mains", Some("0"));
+        assert!(!on_ac(dir.path()));
+        fs::write(dir.path().join("AC/online"), "1\n").unwrap();
+        assert!(on_ac(dir.path()));
+    }
+
+    #[test]
+    fn usb_power_is_ac_too() {
+        let dir = tempfile::tempdir().unwrap();
+        supply(dir.path(), "BAT0", "Battery", Some("1"));
+        assert!(!on_ac(dir.path()));
+        supply(dir.path(), "ucsi-source-psy-USBC000:001", "USB", Some("1"));
+        assert!(on_ac(dir.path()));
+    }
+
+    #[test]
+    fn symlinks_and_missing_directories_are_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        // /sys/class/power_supply holds symbolic links
+        let real = dir.path().join("devices");
+        fs::create_dir(&real).unwrap();
+        supply(&real, "AC", "Mains", Some("1"));
+        let class = dir.path().join("class");
+        fs::create_dir(&class).unwrap();
+        symlink(real.join("AC"), class.join("AC")).unwrap();
+        assert!(on_ac(&class));
+        assert!(!on_ac(&dir.path().join("missing")));
+    }
+
+    #[test]
+    fn changes_are_reported_and_read_again() {
+        let (engine, _backend) = engine();
+        let (settings, policy, changes) = Settings::with_engine(engine).unwrap();
+        assert_eq!(policy, Policy::default());
+
+        let mut event_loop = EventLoop::<bool>::try_new().unwrap();
+        event_loop
+            .handle()
+            .insert_source(changes, |event, _, changed| {
+                *changed |= matches!(event, channel::Event::Msg(()));
+            })
+            .unwrap();
+        set(&settings.engine, "lid-close-action", "nothing");
+        let mut changed = false;
+        event_loop
+            .dispatch(Duration::from_millis(100), &mut changed)
+            .unwrap();
+        assert!(changed);
+        assert_eq!(settings.read().lid_close, LidClose::Nothing);
+    }
+}

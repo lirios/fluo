@@ -138,7 +138,7 @@ surfaces get every key:
 
 | Key codes | Key | What it does |
 | --- | --- | --- |
-| `KEY_POWER`, `KEY_POWER2` | Power | Suspends, for now |
+| `KEY_POWER`, `KEY_POWER2` | Power | What the power button setting says |
 | `KEY_SLEEP` | Suspend | Suspends |
 | `KEY_SUSPEND` | Hibernate | Hibernates |
 
@@ -152,11 +152,12 @@ panel off if another screen is usable. Closing the lid then:
 
 - with another usable screen (docked), turns the panel off, and moves the
   windows there;
-- otherwise suspends.
+- otherwise does what [the settings](compositor.md#power-keys-and-the-lid-switch)
+  say, which is to suspend by default.
 
 Opening the lid turns the panel on again. Unplugging the other screen behind a
-closed lid suspends. While another session has the GPU, the lid is only
-remembered, and applied when Fluo gets the GPU back.
+closed lid does the same as closing it. While another session has the GPU, the
+lid is only remembered, and applied when Fluo gets the GPU back.
 
 ## Frames
 
@@ -195,8 +196,8 @@ needs no root and no udev rule. Without a backlight, the keys do nothing.
 - **One screen and one GPU.** Other screens stay off, and other GPUs unused.
   Multiple screens come later.
 - **logind only.** There is no seatd.
-- **No power settings.** The power key suspends, and closing the lid suspends
-  unless docked, whatever `logind.conf` says.
+- **`logind.conf` is not followed** for the keys and the lid: the
+  [power settings](compositor.md#power-keys-and-the-lid-switch) say what they do.
 - **The lid is not followed while another session is in front**, because
   libinput is suspended then.
 - **No EDID.** Outputs have no make, model or serial number.

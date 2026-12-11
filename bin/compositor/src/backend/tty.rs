@@ -62,6 +62,7 @@ use crate::{
     cursor::Cursors,
     input::BackendRequest,
     logind::{self, Outcome},
+    power::{self, Policy, Settings},
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
@@ -121,6 +122,9 @@ pub(crate) struct Tty {
     /// Holds the power keys and the lid switch back from logind, which acts
     /// on them itself without it.
     power: Option<logind::Handler>,
+    /// What the power keys and the lid do, from the settings
+    policy: Policy,
+    settings: Option<Settings>,
     /// Whether the lid is closed, as the last event told
     lid_closed: bool,
     /// Whether the lid is closed with another screen on
@@ -221,17 +225,27 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
     .ok();
     // Only here: nested, the keys and the lid belong to the host desktop
-    let (power, power_outcomes) =
-        match logind::Handler::start(session.controller().connection().inner()) {
-            Ok((handler, outcomes)) => (Some(handler), Some(outcomes)),
-            Err(error) => {
-                eprintln!(
-                    "Could not take the power keys and the lid switch from logind, \
+    let (power, power_outcomes) = match logind::Handler::start(
+        session.controller().connection().inner(),
+        session.controller().path(),
+    ) {
+        Ok((handler, outcomes)) => (Some(handler), Some(outcomes)),
+        Err(error) => {
+            eprintln!(
+                "Could not take the power keys and the lid switch from logind, \
                      which keeps handling them: {error}"
-                );
-                (None, None)
-            }
-        };
+            );
+            (None, None)
+        }
+    };
+
+    let (settings, policy, settings_changes) = match Settings::load() {
+        Ok((settings, policy, changes)) => (Some(settings), policy, Some(changes)),
+        Err(error) => {
+            eprintln!("Using the default power settings, which could not be read: {error}");
+            (None, Policy::default(), None)
+        }
+    };
 
     let mut tty = Tty {
         paused: !session.is_active(),
@@ -245,6 +259,8 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         backlight: None,
         brightness,
         power,
+        policy,
+        settings,
         lid_closed: false,
         docked: false,
         lid_added: false,
@@ -278,11 +294,20 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     if let Some(outcomes) = power_outcomes {
         handle.insert_source(outcomes, |event, _, _| {
             if let Channel::Msg(Outcome {
-                action,
+                request,
                 result: Err(error),
             }) = event
             {
-                eprintln!("logind could not {}: {error}", action.name());
+                eprintln!("logind could not {}: {error}", request.name());
+            }
+        })?;
+    }
+    if let Some(changes) = settings_changes {
+        handle.insert_source(changes, |event, _, runtime| {
+            if let Channel::Msg(()) = event
+                && let Some(settings) = &runtime.backend.settings
+            {
+                runtime.backend.policy = settings.read();
             }
         })?;
     }
@@ -322,11 +347,8 @@ impl Tty {
         // panel, and nobody to look at it
         let undocked = std::mem::replace(&mut self.docked, docked(&connectors, self.lid_closed))
             && !self.docked;
-        if undocked
-            && let Some(power) = &self.power
-            && let Some(action) = logind::lid_closed_action(false, false)
-        {
-            power.perform(action);
+        if undocked {
+            self.lid_closed_request(false, false);
         }
         self.choose_backlight(chosen.map(|connector| connector.name.as_str()));
         let current = self.driven.as_ref().map(|driven| driven.connector);
@@ -439,8 +461,8 @@ impl Tty {
             }
             BackendRequest::PowerKey(key) => {
                 // Without the inhibitors, logind acts on the key itself
-                if let Some(power) = &self.power {
-                    power.perform(logind::action_for(key));
+                if let (Some(power), Some(request)) = (&self.power, self.policy.key(key)) {
+                    power.perform(request);
                 }
             }
             BackendRequest::Lid { closed } => {
@@ -450,11 +472,8 @@ impl Tty {
                 if !self.paused {
                     self.update_outputs(aurora);
                 }
-                if closed
-                    && let Some(power) = &self.power
-                    && let Some(action) = logind::lid_closed_action(self.docked, self.lid_added)
-                {
-                    power.perform(action);
+                if closed {
+                    self.lid_closed_request(self.docked, self.lid_added);
                 }
             }
             BackendRequest::Brightness(step) => {
@@ -473,6 +492,18 @@ impl Tty {
                     eprintln!("Could not set the backlight {name}: {error}");
                 }
             }
+        }
+    }
+
+    /// Does what the settings say a closed lid does. Without the inhibitor,
+    /// logind does it.
+    fn lid_closed_request(&self, docked: bool, at_startup: bool) {
+        let Some(power) = &self.power else {
+            return;
+        };
+        let on_ac = power::on_ac(Path::new(power::POWER_SUPPLY));
+        if let Some(request) = self.policy.lid_closed(docked, at_startup, on_ac) {
+            power.perform(request);
         }
     }
 
