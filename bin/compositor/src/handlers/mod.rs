@@ -3,6 +3,7 @@
 
 mod compositor;
 mod decoration;
+pub(crate) mod dmabuf;
 mod foreign_toplevel_list;
 mod layer_shell;
 mod session_lock;

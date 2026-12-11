@@ -4,7 +4,7 @@
 use std::{collections::HashSet, error::Error};
 
 use smithay::{
-    backend::input::TouchSlot,
+    backend::{allocator::dmabuf::Dmabuf, input::TouchSlot},
     desktop::{PopupManager, Space},
     input::{Seat, SeatState, keyboard::Keycode, pointer::CursorImageStatus},
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
@@ -12,6 +12,7 @@ use smithay::{
     wayland::{
         compositor::CompositorState,
         cursor_shape::CursorShapeManagerState,
+        dmabuf::{DmabufState, ImportNotifier},
         foreign_toplevel_list::ForeignToplevelListState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
@@ -40,6 +41,10 @@ pub(crate) struct Aurora {
     pub(crate) data_device: DataDeviceState,
     pub(crate) session_lock: SessionLockManagerState,
     pub(crate) shm: ShmState,
+    /// Its global is created by the backend, which knows the renderer.
+    pub(crate) dmabuf: DmabufState,
+    /// Buffers waiting for the backend's renderer to import them.
+    pub(crate) dmabuf_imports: Vec<(Dmabuf, ImportNotifier)>,
     pub(crate) seats: SeatState<Self>,
     pub(crate) seat: Seat<Self>,
     pub(crate) space: Space<Window>,
@@ -83,6 +88,8 @@ impl Aurora {
             data_device: DataDeviceState::new::<Self>(display),
             session_lock: lock_manager(display),
             shm: ShmState::new::<Self>(display, vec![]),
+            dmabuf: DmabufState::new(),
+            dmabuf_imports: Vec::new(),
             seats,
             seat,
             space: Space::default(),

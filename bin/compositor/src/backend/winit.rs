@@ -16,6 +16,7 @@ use smithay::{
 };
 
 use crate::{
+    handlers::dmabuf,
     ready::Ready,
     runtime::{self, Runtime},
     shell,
@@ -29,8 +30,10 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     let display = Display::new()?;
     let display_handle = display.handle();
     let mut aurora = Aurora::new(&display_handle)?;
-    let (backend, events) = winit::init::<GlesRenderer>()?;
+    let (mut backend, events) = winit::init::<GlesRenderer>()?;
     backend.window().set_title("Fluo");
+    let render_node = dmabuf::render_node(backend.renderer());
+    aurora.create_dmabuf_global(backend.renderer(), render_node);
     let output = Output::new(
         "Fluo-1".into(),
         PhysicalProperties {
@@ -106,6 +109,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         |runtime: &mut Runtime<GraphicsBackend>| runtime.aurora.is_locked(),
     )?;
     runtime::run(event_loop, runtime, |runtime| {
+        runtime.aurora.import_dmabufs(runtime.backend.renderer());
         runtime.backend.window().request_redraw()
     })
 }
