@@ -416,10 +416,11 @@ impl Dispatch<XdgToplevel, usize> for Recorded {
             } => {
                 toplevel.size = (width, height);
                 toplevel.states = states
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter_map(|bytes| {
-                        let value = u32::from_ne_bytes(bytes.try_into().unwrap());
-                        xdg_toplevel::State::try_from(value).ok()
+                        xdg_toplevel::State::try_from(u32::from_ne_bytes(*bytes)).ok()
                     })
                     .collect();
             }
