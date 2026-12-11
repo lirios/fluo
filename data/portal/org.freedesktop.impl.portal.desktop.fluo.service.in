@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# With the systemd user manager the bus starts the unit; without it, Exec
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.fluo
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-fluo
+SystemdService=xdg-desktop-portal-fluo.service

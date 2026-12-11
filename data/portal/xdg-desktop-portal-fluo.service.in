@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# Started by D-Bus activation, and only inside a graphical session
+[Unit]
+Description=Portal service (Fluo implementation)
+Documentation=https://github.com/lirios/fluo/blob/main/docs/architecture/portal.md
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.fluo
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-fluo
+Slice=session.slice

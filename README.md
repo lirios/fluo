@@ -143,11 +143,9 @@ cargo run -p fluo-session
 [docs/architecture/session.md](docs/architecture/session.md) describes how the
 session works, its D-Bus interfaces and its use of systemd and logind.
 
-The portal backend currently provides a starter entry point:
-
-```sh
-cargo run -p xdg-desktop-portal-fluo
-```
+[docs/architecture/portal.md](docs/architecture/portal.md) describes the
+portal backend, which D-Bus activation starts, and how to run it from the
+source tree.
 
 ## Repository structure
 
@@ -155,7 +153,7 @@ cargo run -p xdg-desktop-portal-fluo
 | --- | --- |
 | `bin/compositor/` | Smithay compositor with a nested winit backend, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager: starts the compositor and applications, and works with systemd and logind. |
-| `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
+| `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
 | `shell/` | Quickshell QML shell. |
@@ -194,16 +192,11 @@ the client's protocol.
 When Fluo runs nested, the host desktop may keep some of these shortcuts for
 itself.
 
-### Shell and portal design
+### Shell design
 
 The compositor launches Quickshell over a private Wayland socketpair and
 restarts it when it exits. It will grant shell-only Wayland interfaces to that
 connection. Applications use the regular Wayland listener.
-
-The portal backend will receive requests from `xdg-desktop-portal` over
-D-Bus and ask Quickshell to show dialogs over a separate authenticated IPC
-channel. The backend will relay dialog results and handle cancellation.
-D-Bus registration and shell IPC are pending.
 
 ## License
 

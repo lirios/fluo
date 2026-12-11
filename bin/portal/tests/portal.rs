@@ -1,0 +1,731 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The portal on a private bus, with mock notification server, launcher,
+//! logind and applications.
+
+mod common;
+
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use common::*;
+use futures_util::StreamExt;
+use zbus::{
+    Connection, Proxy, fdo, interface,
+    message::Message,
+    object_server::SignalEmitter,
+    zvariant::{Fd, ObjectPath, OwnedValue, Structure, Value},
+};
+
+const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
+const EMAIL: &str = "org.freedesktop.impl.portal.Email";
+const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
+const NOTIFICATION: &str = "org.freedesktop.impl.portal.Notification";
+const SETTINGS: &str = "org.freedesktop.impl.portal.Settings";
+const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
+
+const APP: &str = "org.example.App";
+
+type Options = HashMap<String, OwnedValue>;
+
+fn handle(token: &str) -> ObjectPath<'static> {
+    ObjectPath::try_from(format!(
+        "/org/freedesktop/portal/desktop/request/1_1/{token}"
+    ))
+    .unwrap()
+}
+
+/// Serves `iface` at `path` and takes `name`, on a connection of its own
+async fn serve<I: zbus::object_server::Interface>(
+    fixture: &Fixture,
+    name: &str,
+    path: &str,
+    iface: I,
+) -> Connection {
+    let connection = fixture.connect().await;
+    connection.object_server().at(path, iface).await.unwrap();
+    connection.request_name(name).await.unwrap();
+    connection
+}
+
+async fn next_signal(stream: &mut zbus::proxy::SignalStream<'_>) -> Message {
+    tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("no signal came")
+        .unwrap()
+}
+
+/// Waits until `check` holds
+async fn eventually(mut check: impl FnMut() -> bool) {
+    for _ in 0..250 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never happened");
+}
+
+#[tokio::test]
+async fn exports_only_the_interfaces_it_implements() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let xml = fdo::IntrospectableProxy::builder(&connection)
+        .destination(NAME)
+        .unwrap()
+        .path(PATH)
+        .unwrap()
+        .build()
+        .await
+        .unwrap()
+        .introspect()
+        .await
+        .unwrap();
+    for iface in [
+        BACKGROUND,
+        EMAIL,
+        INHIBIT,
+        NOTIFICATION,
+        SETTINGS,
+        WALLPAPER,
+    ] {
+        assert!(xml.contains(&format!("\"{iface}\"")), "{iface} is missing");
+    }
+    for iface in ["Lockdown", "FileChooser", "Access", "Screenshot"] {
+        assert!(!xml.contains(iface), "{iface} is exported");
+    }
+
+    let notification = Proxy::new(&connection, NAME, PATH, NOTIFICATION)
+        .await
+        .unwrap();
+    assert_eq!(
+        notification.get_property::<u32>("version").await.unwrap(),
+        2
+    );
+    let settings = Proxy::new(&connection, NAME, PATH, SETTINGS).await.unwrap();
+    assert_eq!(settings.get_property::<u32>("version").await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn reads_settings_and_sets_wallpapers() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    let all: HashMap<String, Options> =
+        call(&connection, SETTINGS, "ReadAll", &(vec!["io.liri.fluo.*"],))
+            .await
+            .unwrap();
+    assert!(all.contains_key("io.liri.fluo.shelf"));
+    assert_eq!(
+        *all["io.liri.fluo.background"]["mode"],
+        Value::from("wallpaper")
+    );
+    let everything: HashMap<String, Options> =
+        call(&connection, SETTINGS, "ReadAll", &(Vec::<String>::new(),))
+            .await
+            .unwrap();
+    assert_eq!(everything.len(), all.len());
+    let location: OwnedValue = call(
+        &connection,
+        SETTINGS,
+        "Read",
+        &("io.liri.fluo.shelf", "location"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*location, Value::from("bottom"));
+    for (namespace, key) in [
+        ("org.gnome.desktop.interface", "color-scheme"),
+        ("io.liri.fluo.background", "missing"),
+    ] {
+        let error = call::<_, OwnedValue>(&connection, SETTINGS, "Read", &(namespace, key))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error_name(&error).as_deref(),
+            Some("org.freedesktop.portal.Error.NotFound")
+        );
+    }
+
+    let settings = Proxy::new(&connection, NAME, PATH, SETTINGS).await.unwrap();
+    let mut changes = settings.receive_signal("SettingChanged").await.unwrap();
+    let uri = "file:///home/user/Pictures/sea.jpg";
+    let with_preview = HashMap::from([("show-preview", Value::from(true))]);
+    let response: u32 = call(
+        &connection,
+        WALLPAPER,
+        "SetWallpaperURI",
+        &(handle("w1"), APP, "", uri, with_preview),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 2);
+    let picture: OwnedValue = call(
+        &connection,
+        SETTINGS,
+        "Read",
+        &("io.liri.fluo.background", "picture-url"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*picture, Value::from(""));
+
+    let options = HashMap::from([("set-on", Value::from("lockscreen"))]);
+    let response: u32 = call(
+        &connection,
+        WALLPAPER,
+        "SetWallpaperURI",
+        &(handle("w2"), APP, "", uri, options),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 0);
+    let picture: OwnedValue = call(
+        &connection,
+        SETTINGS,
+        "Read",
+        &("io.liri.fluo.background", "picture-url"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*picture, Value::from(uri));
+    let change = next_signal(&mut changes).await;
+    let (namespace, key, value): (String, String, OwnedValue) =
+        change.body().deserialize().unwrap();
+    assert_eq!(
+        (namespace.as_str(), key.as_str()),
+        ("io.liri.fluo.background", "picture-url")
+    );
+    assert_eq!(*value, Value::from(uri));
+}
+
+#[derive(Debug)]
+struct Notify {
+    app_name: String,
+    replaces_id: u32,
+    summary: String,
+    body: String,
+    actions: Vec<String>,
+    hints: Options,
+}
+
+#[derive(Clone, Default)]
+struct Server {
+    notified: Arc<Mutex<Vec<Notify>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
+}
+
+#[interface(name = "org.freedesktop.Notifications")]
+impl Server {
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["actions".into(), "body".into()]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        app_name: String,
+        replaces_id: u32,
+        _app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: Options,
+        _expire_timeout: i32,
+    ) -> u32 {
+        let mut notified = self.notified.lock().unwrap();
+        notified.push(Notify {
+            app_name,
+            replaces_id,
+            summary,
+            body,
+            actions,
+            hints,
+        });
+        if replaces_id != 0 {
+            replaces_id
+        } else {
+            100 + notified.len() as u32
+        }
+    }
+
+    fn close_notification(&self, id: u32) {
+        self.closed.lock().unwrap().push(id);
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        action_key: &str,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn activation_token(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        activation_token: &str,
+    ) -> zbus::Result<()>;
+}
+
+/// An application on the bus that records its activations
+#[derive(Clone, Default)]
+struct Application {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Str(text) => text.to_string(),
+        Value::Value(inner) => text(inner),
+        other => format!("{other:?}"),
+    }
+}
+
+fn token(platform_data: &Options) -> String {
+    platform_data
+        .get("activation-token")
+        .map(|token| text(token))
+        .unwrap_or_else(|| "-".into())
+}
+
+#[interface(name = "org.freedesktop.Application")]
+impl Application {
+    fn activate(&self, platform_data: Options) {
+        let call = format!("Activate {}", token(&platform_data));
+        self.calls.lock().unwrap().push(call);
+    }
+
+    fn activate_action(&self, action: String, parameter: Vec<OwnedValue>, platform_data: Options) {
+        let parameter: Vec<String> = parameter.iter().map(|value| text(value)).collect();
+        let call = format!(
+            "ActivateAction {action} {} {}",
+            parameter.join(","),
+            token(&platform_data)
+        );
+        self.calls.lock().unwrap().push(call);
+    }
+}
+
+fn button(
+    label: &str,
+    action: &str,
+    target: Option<Value<'static>>,
+) -> HashMap<String, Value<'static>> {
+    let mut button = HashMap::from([
+        ("label".to_owned(), Value::from(label.to_owned())),
+        ("action".to_owned(), Value::from(action.to_owned())),
+    ]);
+    if let Some(target) = target {
+        button.insert("target".to_owned(), target);
+    }
+    button
+}
+
+#[tokio::test]
+async fn forwards_notifications_and_their_actions() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let server = Server::default();
+    let server_bus = serve(
+        &fixture,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        server.clone(),
+    )
+    .await;
+    fixture.write(
+        "share/applications/org.example.App.desktop",
+        "[Desktop Entry]\nType=Application\nName=Example\nName[it]=Esempio\nExec=app\n",
+    );
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    let icon_path = fixture.path("icon.png");
+    let png = b"\x89PNG\r\n\x1a\nimage".to_vec();
+    fs::write(&icon_path, &png).unwrap();
+    let icon_file = fs::File::open(&icon_path).unwrap();
+    let icon = Structure::from(("file-descriptor", Value::from(Fd::from(&icon_file))));
+    let notification: HashMap<&str, Value> = HashMap::from([
+        ("title", Value::from("Hello")),
+        ("body", Value::from("World <b>")),
+        ("priority", Value::from("urgent")),
+        ("icon", Value::from(icon)),
+        (
+            "buttons",
+            Value::from(vec![
+                button("Open", "app.open", Some(Value::from("file"))),
+                button("Later", "later", Some(Value::from("soon"))),
+            ]),
+        ),
+    ]);
+    call::<_, ()>(
+        &connection,
+        NOTIFICATION,
+        "AddNotification",
+        &(APP, "n1", notification),
+    )
+    .await
+    .unwrap();
+
+    let (server_id, image) = {
+        let notified = server.notified.lock().unwrap();
+        let notify = &notified[0];
+        assert_eq!(notify.app_name, "Example");
+        assert_eq!(notify.replaces_id, 0);
+        assert_eq!(notify.summary, "Hello");
+        assert_eq!(notify.body, "World <b>");
+        assert_eq!(
+            notify.actions,
+            ["default", "", "button-0", "Open", "button-1", "Later"]
+        );
+        assert_eq!(*notify.hints["desktop-entry"], Value::from(APP));
+        assert_eq!(*notify.hints["urgency"], Value::from(2u8));
+        let Value::Str(image) = &*notify.hints["image-path"] else {
+            panic!("no image-path");
+        };
+        (101, std::path::PathBuf::from(image.as_str()))
+    };
+    assert!(image.starts_with(fixture.path("run")));
+    assert_eq!(image.extension().unwrap(), "png");
+    assert_eq!(fs::read(&image).unwrap(), png);
+
+    // The same ID updates the notification
+    let update: HashMap<&str, Value> = HashMap::from([("title", Value::from("Hello again"))]);
+    call::<_, ()>(
+        &connection,
+        NOTIFICATION,
+        "AddNotification",
+        &(APP, "n1", update),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.notified.lock().unwrap()[1].replaces_id, server_id);
+    assert!(!image.exists());
+
+    let update: HashMap<&str, Value> = HashMap::from([(
+        "buttons",
+        Value::from(vec![
+            button("Open", "app.open", Some(Value::from("file"))),
+            button("Later", "later", Some(Value::from("soon"))),
+        ]),
+    )]);
+    call::<_, ()>(
+        &connection,
+        NOTIFICATION,
+        "AddNotification",
+        &(APP, "n1", update),
+    )
+    .await
+    .unwrap();
+
+    // Without the application on the bus, actions come back to the portal
+    let portal = Proxy::new(&connection, NAME, PATH, NOTIFICATION)
+        .await
+        .unwrap();
+    let mut invoked = portal.receive_signal("ActionInvoked").await.unwrap();
+    let emitter = SignalEmitter::new(&server_bus, "/org/freedesktop/Notifications").unwrap();
+    Server::action_invoked(&emitter, server_id, "button-1")
+        .await
+        .unwrap();
+    let signal = next_signal(&mut invoked).await;
+    let (app_id, id, action, parameter): (String, String, String, Vec<OwnedValue>) =
+        signal.body().deserialize().unwrap();
+    assert_eq!(
+        (app_id.as_str(), id.as_str(), action.as_str()),
+        (APP, "n1", "later")
+    );
+    assert_eq!(parameter.len(), 1);
+    assert_eq!(*parameter[0], Value::from("soon"));
+    Server::action_invoked(&emitter, server_id, "button-0")
+        .await
+        .unwrap();
+    let signal = next_signal(&mut invoked).await;
+    let (_, _, action, _): (String, String, String, Vec<OwnedValue>) =
+        signal.body().deserialize().unwrap();
+    assert_eq!(action, "app.open");
+
+    // Exported actions go to the application itself
+    let application = Application::default();
+    let _app_bus = serve(&fixture, APP, "/org/example/App", application.clone()).await;
+    Server::activation_token(&emitter, server_id, "token-1")
+        .await
+        .unwrap();
+    Server::action_invoked(&emitter, server_id, "button-0")
+        .await
+        .unwrap();
+    Server::action_invoked(&emitter, server_id, "default")
+        .await
+        .unwrap();
+    eventually(|| application.calls.lock().unwrap().len() == 2).await;
+    assert_eq!(
+        *application.calls.lock().unwrap(),
+        ["ActivateAction open file token-1", "Activate -"]
+    );
+
+    call::<_, ()>(
+        &connection,
+        NOTIFICATION,
+        "RemoveNotification",
+        &(APP, "n1"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*server.closed.lock().unwrap(), [server_id]);
+}
+
+#[derive(Debug, zbus::DBusError)]
+#[zbus(prefix = "io.liri.Fluo.Launcher.Error")]
+enum LauncherError {
+    #[zbus(error)]
+    ZBus(zbus::Error),
+    NotFound(String),
+}
+
+#[derive(Clone, Default)]
+struct Launcher {
+    launched: Arc<Mutex<Vec<String>>>,
+}
+
+#[interface(name = "io.liri.Fluo.Launcher")]
+impl Launcher {
+    fn launch_application(&self, app_id: String, uris: Vec<String>) -> Result<(), LauncherError> {
+        let call = format!("{app_id} {}", uris.join(","));
+        self.launched.lock().unwrap().push(call);
+        if app_id == "org.example.Hidden" {
+            return Err(LauncherError::NotFound(format!(
+                "there is no application {app_id}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn opens_the_mail_client_through_the_launcher() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let launcher = Launcher::default();
+    let _launcher_bus = serve(
+        &fixture,
+        "io.liri.Fluo.Launcher",
+        "/io/liri/Fluo/Launcher",
+        launcher.clone(),
+    )
+    .await;
+    let entry = "[Desktop Entry]\nType=Application\nName=Mail\nExec=mail %u\n";
+    fixture.write("share/applications/org.example.Hidden.desktop", entry);
+    fixture.write("share/applications/org.example.Mail.desktop", entry);
+    fixture.write(
+        "config/fluo-mimeapps.list",
+        "[Default Applications]\n\
+         x-scheme-handler/mailto=org.example.Missing.desktop;org.example.Hidden.desktop;org.example.Mail.desktop;\n",
+    );
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    let options = HashMap::from([
+        ("address", Value::from("ann@example.org")),
+        ("subject", Value::from("Hi there")),
+    ]);
+    let (response, _): (u32, Options) = call(
+        &connection,
+        EMAIL,
+        "ComposeEmail",
+        &(handle("e1"), APP, "", &options),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 0);
+    assert_eq!(
+        *launcher.launched.lock().unwrap(),
+        [
+            "org.example.Hidden mailto:ann@example.org?subject=Hi%20there",
+            "org.example.Mail mailto:ann@example.org?subject=Hi%20there",
+        ]
+    );
+
+    fs::remove_file(fixture.path("config/fluo-mimeapps.list")).unwrap();
+    let (response, _): (u32, Options) = call(
+        &connection,
+        EMAIL,
+        "ComposeEmail",
+        &(handle("e2"), APP, "", &options),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 2);
+}
+
+/// The calls it got, and the write ends of the pipes it handed out
+#[derive(Clone, Default)]
+struct Logind {
+    calls: Arc<Mutex<Vec<String>>>,
+    writers: Arc<Mutex<Vec<fs::File>>>,
+}
+
+#[interface(name = "org.freedesktop.login1.Manager")]
+impl Logind {
+    fn inhibit(
+        &self,
+        what: String,
+        who: String,
+        why: String,
+        mode: String,
+    ) -> zbus::zvariant::OwnedFd {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("{what} {who} {why} {mode}"));
+        let (reader, writer) = std::io::pipe().unwrap();
+        let writer = fs::File::from(std::os::fd::OwnedFd::from(writer));
+        self.writers.lock().unwrap().push(writer);
+        std::os::fd::OwnedFd::from(reader).into()
+    }
+}
+
+// Writing fails once no one holds the read end
+fn held(logind: &Logind, index: usize) -> bool {
+    logind.writers.lock().unwrap()[index]
+        .write_all(b"x")
+        .is_ok()
+}
+
+#[tokio::test]
+async fn inhibits_until_closed_or_the_caller_leaves() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let logind = Logind::default();
+    let _logind_bus = serve(
+        &fixture,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        logind.clone(),
+    )
+    .await;
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    let options = HashMap::from([("reason", Value::from("Playing a video"))]);
+    call::<_, ()>(
+        &connection,
+        INHIBIT,
+        "Inhibit",
+        &(handle("i1"), APP, "", 4u32 | 8, &options),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *logind.calls.lock().unwrap(),
+        ["sleep:idle org.example.App Playing a video block"]
+    );
+    assert!(held(&logind, 0));
+    connection
+        .call_method(
+            Some(NAME),
+            handle("i1"),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await
+        .unwrap();
+    assert!(!held(&logind, 0));
+    let closed = connection
+        .call_method(
+            Some(NAME),
+            handle("i1"),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await;
+    assert!(closed.is_err(), "the request is gone");
+
+    // Logging out has no lock to take, but the request still exists
+    let none = HashMap::<&str, Value>::new();
+    call::<_, ()>(
+        &connection,
+        INHIBIT,
+        "Inhibit",
+        &(handle("i2"), APP, "", 1u32, &none),
+    )
+    .await
+    .unwrap();
+    assert_eq!(logind.calls.lock().unwrap().len(), 1);
+    connection
+        .call_method(
+            Some(NAME),
+            handle("i2"),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await
+        .unwrap();
+
+    let caller = fixture.connect().await;
+    call::<_, ()>(
+        &caller,
+        INHIBIT,
+        "Inhibit",
+        &(handle("i3"), APP, "", 8u32, &none),
+    )
+    .await
+    .unwrap();
+    assert!(held(&logind, 1));
+    drop(caller);
+    eventually(|| !held(&logind, 1)).await;
+}
+
+#[tokio::test]
+async fn reports_application_states() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    // There is no compositor
+    let apps: Options = call(&connection, BACKGROUND, "GetAppState", &())
+        .await
+        .unwrap();
+    assert!(apps.is_empty());
+    let (response, results): (u32, Options) = call(
+        &connection,
+        BACKGROUND,
+        "NotifyBackground",
+        &(handle("b1"), APP, "Example"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 0);
+    assert_eq!(*results["result"], Value::from(2u32));
+}
+
+#[tokio::test]
+async fn replaces_a_running_backend_only_when_asked() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let refused = fixture.command().status().unwrap();
+    assert!(!refused.success());
+    fixture.start(&["--replace"]).await;
+    assert!(fixture.exit_status(0).await.success());
+}

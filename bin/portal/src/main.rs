@@ -1,6 +1,112 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-fn main() {
-    println!("Fluo desktop portal backend");
+//! Fluo's backend for xdg-desktop-portal: the portals that need no user
+//! interface. See docs/architecture/portal.md.
+
+mod background;
+mod email;
+mod inhibit;
+mod notification;
+mod portal;
+mod settings;
+mod toplevels;
+mod wallpaper;
+
+use std::process::ExitCode;
+
+use clap::Parser;
+use futures_util::StreamExt;
+use tokio::signal::unix::{SignalKind, signal};
+use zbus::{
+    Connection,
+    fdo::{DBusProxy, RequestNameFlags, RequestNameReply},
+};
+
+use crate::portal::{NAME, PATH};
+
+/// Fluo's backend for xdg-desktop-portal
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// Take over from the backend that is running
+    #[arg(long)]
+    replace: bool,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("xdg-desktop-portal-fluo: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(cli.replace)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("xdg-desktop-portal-fluo: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+
+    let connection = Connection::session().await?;
+    let server = connection.object_server();
+    let app_states = toplevels::watch();
+    server
+        .at(PATH, background::Background::new(app_states.clone()))
+        .await?;
+    server.at(PATH, email::Email).await?;
+    let inhibit = inhibit::Inhibit::default();
+    let inhibitors = inhibit.requests();
+    server.at(PATH, inhibit).await?;
+    server
+        .at(PATH, notification::Notification::new(&connection).await?)
+        .await?;
+    let (settings, changes) = settings::Settings::load();
+    server.at(PATH, settings).await?;
+    server.at(PATH, wallpaper::Wallpaper::load()).await?;
+    tokio::spawn(background::follow(connection.clone(), app_states));
+    tokio::spawn(settings::follow(connection.clone(), changes));
+    tokio::spawn(notification::follow(connection.clone()));
+    tokio::spawn(inhibit::release_when_gone(connection.clone(), inhibitors));
+
+    let dbus = DBusProxy::new(&connection).await?;
+    let mut lost = dbus.receive_name_lost().await?;
+    let mut flags = RequestNameFlags::AllowReplacement | RequestNameFlags::DoNotQueue;
+    if replace {
+        flags |= RequestNameFlags::ReplaceExisting;
+    }
+    let taken = || format!("another backend owns {NAME}; --replace takes over").into();
+    match connection.request_name_with_flags(NAME, flags).await {
+        Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {}
+        Ok(RequestNameReply::Exists | RequestNameReply::InQueue) | Err(zbus::Error::NameTaken) => {
+            return Err(taken());
+        }
+        Err(error) => return Err(error.into()),
+    }
+
+    loop {
+        tokio::select! {
+            _ = terminate.recv() => break,
+            _ = interrupt.recv() => break,
+            signal = lost.next() => {
+                let Some(signal) = signal else { break };
+                if signal.args().is_ok_and(|args| args.name() == NAME) {
+                    eprintln!("xdg-desktop-portal-fluo: replaced by another backend");
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }

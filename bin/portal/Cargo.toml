@@ -6,3 +6,21 @@ name = "xdg-desktop-portal-fluo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+fluo-logind = { path = "../../crates/logind" }
+fluo-xdg = { path = "../../crates/xdg" }
+futures-util = "0.3"
+# The Qt bridge is for QML; the portal only reads and writes settings
+settei = { git = "https://github.com/lirios/settei.git", default-features = false }
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Version 5 like settei
+zbus = "5"
+
+[dev-dependencies]
+serde = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "signal", "sync", "time"] }
