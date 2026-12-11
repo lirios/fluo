@@ -13,8 +13,19 @@ mod state;
 mod tests;
 mod window;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
     // Before anything can start a child that would inherit the pipe
     let ready = ready::Ready::from_env();
-    backend::run(ready)
+    let result = backend::select(std::env::args_os().skip(1), |name| std::env::var_os(name))
+        .map_err(Into::into)
+        .and_then(|kind| backend::run(kind, ready));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("fluo-compositor: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
