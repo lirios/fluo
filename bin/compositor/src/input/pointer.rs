@@ -6,11 +6,13 @@
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend,
-        PointerAxisEvent, PointerButtonEvent,
+        PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
-    input::pointer::{AxisFrame, ButtonEvent, CursorIcon, Focus, GrabStartData, MotionEvent},
+    input::pointer::{
+        AxisFrame, ButtonEvent, CursorIcon, Focus, GrabStartData, MotionEvent, RelativeMotionEvent,
+    },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
 };
 
 use super::{
@@ -29,6 +31,17 @@ use crate::{
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const DOUBLE_CLICK_MS: u32 = 400;
+
+/// Keep a location on the pixels of an area.
+fn clamp_to(location: Point<f64, Logical>, area: Rectangle<i32, Logical>) -> Point<f64, Logical> {
+    let min = area.loc.to_f64();
+    let max = (area.loc + area.size).to_f64() - Point::from((1.0, 1.0));
+    (
+        location.x.clamp(min.x, max.x.max(min.x)),
+        location.y.clamp(min.y, max.y.max(min.y)),
+    )
+        .into()
+}
 
 #[derive(Default)]
 pub(crate) struct PointerState {
@@ -76,6 +89,16 @@ impl Aurora {
     }
 
     pub(crate) fn move_pointer(&mut self, location: Point<f64, Logical>, time: u32) {
+        self.pointer_moved(location, time);
+        self.seat.get_pointer().unwrap().frame(self);
+    }
+
+    /// Move the pointer without ending the frame, and return its new focus.
+    fn pointer_moved(
+        &mut self,
+        location: Point<f64, Logical>,
+        time: u32,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
         let pointer = self.seat.get_pointer().unwrap();
         let target = self.target_at(location);
         self.update_decoration_hover(target.as_ref());
@@ -83,14 +106,14 @@ impl Aurora {
         self.pointer.focus = focus.clone();
         pointer.motion(
             self,
-            focus,
+            focus.clone(),
             &MotionEvent {
                 location,
                 serial: SERIAL_COUNTER.next_serial(),
                 time,
             },
         );
-        pointer.frame(self);
+        focus
     }
 
     /// Update the pointer focus after windows moved, appeared or disappeared.
@@ -112,6 +135,30 @@ impl Aurora {
         };
         let location = event.position_transformed(geometry.size) + geometry.loc.to_f64();
         self.move_pointer(location, event.time_msec());
+    }
+
+    /// Motion of a mouse or touchpad, which stops at the edges of the output.
+    pub(super) fn pointer_motion_relative<B: InputBackend>(
+        &mut self,
+        event: B::PointerMotionEvent,
+    ) {
+        let Some(geometry) = self.output_geometry() else {
+            return;
+        };
+        let pointer = self.seat.get_pointer().unwrap();
+        let location = clamp_to(pointer.current_location() + event.delta(), geometry);
+        let focus = self.pointer_moved(location, event.time_msec());
+        // For clients that lock or confine the pointer, such as games
+        pointer.relative_motion(
+            self,
+            focus,
+            &RelativeMotionEvent {
+                delta: event.delta(),
+                delta_unaccel: event.delta_unaccel(),
+                utime: event.time(),
+            },
+        );
+        pointer.frame(self);
     }
 
     /// Focus whatever was clicked or touched.
@@ -314,5 +361,22 @@ impl Aurora {
         }
         pointer.axis(self, frame);
         pointer.frame(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locations_stay_on_the_pixels_of_the_area() {
+        let area = Rectangle::new((100, 50).into(), (1280, 720).into());
+        let clamp = |x, y| {
+            let point = clamp_to((x, y).into(), area);
+            (point.x, point.y)
+        };
+        assert_eq!(clamp(500.5, 300.25), (500.5, 300.25));
+        assert_eq!(clamp(-20.0, 2000.0), (100.0, 769.0));
+        assert_eq!(clamp(1500.0, 10.0), (1379.0, 50.0));
     }
 }

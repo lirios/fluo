@@ -5,8 +5,9 @@
 
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, DeviceCapability, Event, InputBackend, KeyState,
-    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, TouchDownEvent,
-    TouchEvent, TouchFrameEvent, TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
+    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
+    TouchDownEvent, TouchEvent, TouchFrameEvent, TouchMotionEvent, TouchSlot, TouchUpEvent,
+    UnusedEvent,
 };
 
 pub(super) struct Backend;
@@ -117,6 +118,32 @@ impl AbsolutePositionEvent<Backend> for Motion {
 
 impl PointerMotionAbsoluteEvent<Backend> for Motion {}
 
+/// Motion of a mouse, by a number of pixels.
+pub(super) struct RelativeMotion {
+    pub(super) dx: f64,
+    pub(super) dy: f64,
+    pub(super) time: u32,
+}
+event!(RelativeMotion);
+
+impl PointerMotionEvent<Backend> for RelativeMotion {
+    fn delta_x(&self) -> f64 {
+        self.dx
+    }
+
+    fn delta_y(&self) -> f64 {
+        self.dy
+    }
+
+    fn delta_x_unaccel(&self) -> f64 {
+        self.dx
+    }
+
+    fn delta_y_unaccel(&self) -> f64 {
+        self.dy
+    }
+}
+
 /// A finger in output coordinates.
 pub(super) struct Touch {
     pub(super) x: f64,
@@ -159,7 +186,7 @@ impl InputBackend for Backend {
     type KeyboardKeyEvent = Key;
     type PointerAxisEvent = UnusedEvent;
     type PointerButtonEvent = Button;
-    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionEvent = RelativeMotion;
     type PointerMotionAbsoluteEvent = Motion;
     type GestureSwipeBeginEvent = UnusedEvent;
     type GestureSwipeUpdateEvent = UnusedEvent;

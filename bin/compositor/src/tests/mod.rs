@@ -179,6 +179,22 @@ impl Harness {
             });
     }
 
+    fn relative_motion(&mut self, by: (f64, f64)) {
+        self.time += 1000;
+        self.aurora
+            .process_input::<Backend>(InputEvent::PointerMotion {
+                event: input::RelativeMotion {
+                    dx: by.0,
+                    dy: by.1,
+                    time: self.time,
+                },
+            });
+    }
+
+    fn pointer_location(&self) -> Point<f64, Logical> {
+        self.aurora.seat.get_pointer().unwrap().current_location()
+    }
+
     fn button(&mut self, state: ButtonState) {
         self.time += 1;
         self.aurora
@@ -330,6 +346,33 @@ fn dragging_the_titlebar_moves_the_window() {
     assert_eq!(
         harness.geometry(&window).loc,
         before + Point::from((100, 60))
+    );
+}
+
+#[test]
+fn a_mouse_moves_the_pointer_within_the_output() {
+    let mut harness = Harness::new();
+    harness.motion((100, 100));
+    harness.relative_motion((25.5, -40.0));
+    assert_eq!(harness.pointer_location(), Point::from((125.5, 60.0)));
+    harness.relative_motion((-500.0, 5000.0));
+    assert_eq!(harness.pointer_location(), Point::from((0.0, 719.0)));
+}
+
+#[test]
+fn a_mouse_drags_the_titlebar() {
+    let mut harness = Harness::new();
+    let (_surface, window) = harness.open(true);
+    let before = harness.geometry(&window).loc;
+    harness.motion(before + Point::from((50, 20)));
+    harness.button(ButtonState::Pressed);
+    harness.relative_motion((60.0, 0.0));
+    harness.relative_motion((40.0, 30.0));
+    harness.button(ButtonState::Released);
+    harness.roundtrip();
+    assert_eq!(
+        harness.geometry(&window).loc,
+        before + Point::from((100, 30))
     );
 }
 

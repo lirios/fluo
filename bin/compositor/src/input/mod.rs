@@ -105,6 +105,7 @@ impl Aurora {
     pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
         match input {
             InputEvent::Keyboard { event, .. } => self.keyboard_key::<B>(event),
+            InputEvent::PointerMotion { event, .. } => self.pointer_motion_relative::<B>(event),
             InputEvent::PointerMotionAbsolute { event, .. } => self.pointer_motion::<B>(event),
             InputEvent::PointerButton { event, .. } => self.pointer_button::<B>(event),
             InputEvent::PointerAxis { event, .. } => self.pointer_axis::<B>(event),
