@@ -105,8 +105,8 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         socket_name,
         |runtime: &mut Runtime<GraphicsBackend>| runtime.aurora.is_locked(),
     )?;
-    runtime::run(event_loop, runtime, |backend| {
-        backend.window().request_redraw()
+    runtime::run(event_loop, runtime, |runtime| {
+        runtime.backend.window().request_redraw()
     })
 }
 

@@ -61,16 +61,19 @@ pub(crate) fn register_wayland<B: 'static>(
     Ok(socket_name)
 }
 
+/// Runs the compositor until it stops. `redraw` is called once at the start,
+/// and then whenever something asked for a new frame; a backend may render
+/// from it right away, or ask its windowing system for a frame.
 pub(crate) fn run<B: 'static>(
     mut event_loop: EventLoop<Runtime<B>>,
     mut runtime: Runtime<B>,
-    request_redraw: impl Fn(&B),
+    mut redraw: impl FnMut(&mut Runtime<B>),
 ) -> Result<(), Box<dyn Error>> {
-    request_redraw(&runtime.backend);
+    redraw(&mut runtime);
     let signal = event_loop.get_signal();
     event_loop.run(None, &mut runtime, |runtime| {
         if std::mem::take(&mut runtime.redraw) {
-            request_redraw(&runtime.backend);
+            redraw(runtime);
         }
         if let Err(error) = runtime.display.flush_clients()
             && error.kind() != io::ErrorKind::WouldBlock
