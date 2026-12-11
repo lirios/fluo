@@ -4,6 +4,8 @@
 import Quickshell
 import Fluid as MD
 
+import qs.Modules.Shelf
+
 // Opens the settings application, if installed
 MD.IconButton {
     id: button
@@ -20,6 +22,6 @@ MD.IconButton {
     onClicked: {
         const application = button.entry;
         button.closeRequested();
-        application.execute();
+        AppStarter.start(application, null);
     }
 }

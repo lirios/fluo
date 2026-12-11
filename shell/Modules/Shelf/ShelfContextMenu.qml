@@ -6,7 +6,6 @@ import Quickshell
 import Fluid as MD
 
 import qs.Components
-import "AppLauncher.js" as AppLauncher
 
 ContextMenu {
     id: contextMenu
@@ -55,9 +54,7 @@ ContextMenu {
             width: parent.width
             text: modelData?.name ?? ""
             onTriggered: {
-                const command = AppLauncher.buildCommand(modelData);
-                if (command)
-                    Quickshell.execDetached(command);
+                AppStarter.start(contextMenu.entry, modelData);
                 contextMenu.visible = false;
             }
         }

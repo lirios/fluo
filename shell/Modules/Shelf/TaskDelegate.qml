@@ -11,7 +11,6 @@ import Fluid as MD
 import qs.Components
 import qs.Settings
 import qs.Theme
-import "AppLauncher.js" as AppLauncher
 import "TaskTracker.js" as TaskTracker
 
 ShelfDelegate {
@@ -90,11 +89,8 @@ ShelfDelegate {
                 action.toplevel.activate();
             }
         } else {
-            const command = AppLauncher.buildCommand(delegate.entry);
-            if (command) {
-                Quickshell.execDetached(command);
+            if (AppStarter.start(delegate.entry, null))
                 delegate.starting = true;
-            }
         }
     }
 

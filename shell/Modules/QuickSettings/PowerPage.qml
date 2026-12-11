@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Fluid as MD
 import Fluo.Services.Computer
+import Fluo.Session
 
 import qs.Modules.Power
 
@@ -63,13 +64,19 @@ DetailPage {
     DeviceRow {
         text: qsTr("Log out…")
         iconName: MD.Symbols.logout
-        visible: page.compositorPid !== ""
+        visible: Session.canLogout || page.compositorPid !== ""
         onClicked: page.confirm({
             title: qsTr("Log out?"),
             text: qsTr("You will be logged out"),
             confirmText: qsTr("Log out"),
-            // The page is gone by the time this runs, so read the pid now
-            run: (pid => () => Quickshell.execDetached(["kill", "-TERM", pid]))(page.compositorPid)
+            // Without fluo-session, ending the compositor ends the session. The
+            // page is gone by the time this runs, so read the pid now.
+            run: (pid => () => {
+                        if (Session.canLogout)
+                            Session.logout();
+                        else
+                            Quickshell.execDetached(["kill", "-TERM", pid]);
+                    })(page.compositorPid)
         })
     }
 }

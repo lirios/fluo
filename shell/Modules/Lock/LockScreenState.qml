@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pam
 import Fluo.Services.AccountsService
+import Fluo.Session
 
 Singleton {
     id: lockScreenState
@@ -48,6 +49,21 @@ Singleton {
         if (Quickshell.env("FLUO_SESSION_LOCKED") === "1")
             lockScreenState.lock();
     })
+
+    // Locking asked for from outside the shell, through logind: with
+    // loginctl, by applications with ScreenSaver.Lock, and before the system
+    // sleeps. logind checks with polkit who may unlock.
+    Connections {
+        target: Session
+
+        function onLockRequested() {
+            lockScreenState.lock();
+        }
+
+        function onUnlockRequested() {
+            lockScreenState.unlock();
+        }
+    }
 
     QtObject {
         id: private

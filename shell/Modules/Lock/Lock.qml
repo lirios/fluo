@@ -4,6 +4,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Fluo.Session
 
 Scope {
     WlSessionLock {
@@ -13,6 +14,14 @@ Scope {
 
         onLockedChanged: {
             LockScreenState.locked = sessionLock.locked;
+        }
+
+        // Locked for logind once the compositor says every screen is covered,
+        // which also lets the system go to sleep
+        Binding {
+            target: Session
+            property: "lockedHint"
+            value: sessionLock.secure
         }
 
         WlSessionLockSurface {

@@ -66,7 +66,7 @@ Popup {
             toplevel.minimized = false;
             toplevel.activate();
         } else {
-            popup.start(entry);
+            AppStarter.start(entry, null);
         }
     }
 
@@ -74,14 +74,7 @@ Popup {
     // "new-window" action; the others by being started again
     function openNewWindow(entry) {
         popup.visible = false;
-        popup.start(Array.from(entry.actions ?? []).find(a => a.id === "new-window") ?? entry);
-    }
-
-    // Takes a desktop entry or one of its actions
-    function start(launchable) {
-        const command = AppLauncher.buildCommand(launchable);
-        if (command)
-            Quickshell.execDetached(command);
+        AppStarter.start(entry, Array.from(entry.actions ?? []).find(a => a.id === "new-window") ?? null);
     }
 
     // Selects an application and turns to its page; out of range is ignored
