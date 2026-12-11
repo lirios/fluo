@@ -11,6 +11,14 @@ set(cargo_bin_dir "${cargo_target_dir}/$<IF:${optimized},release,debug>")
 # QML modules written in Rust. Cargo writes their files, which the target below
 # lists as byproducts.
 include(${PROJECT_SOURCE_DIR}/cmake/FluoAddRustQmlModule.cmake)
+# Hashes the passwords that fluo-accounts sends
+find_library(CRYPT_LIBRARY NAMES crypt REQUIRED)
+fluo_add_rust_qml_module(fluoaccountsserviceplugin
+    URI Fluo.Services.AccountsService
+    ARCHIVE_DIR "${cargo_bin_dir}"
+    EXPORT_DIR "${cargo_target_dir}/cxxqt"
+    LIBRARIES "${CRYPT_LIBRARY}"
+)
 fluo_add_rust_qml_module(fluobrightnessserviceplugin
     URI Fluo.Services.Brightness
     ARCHIVE_DIR "${cargo_bin_dir}"

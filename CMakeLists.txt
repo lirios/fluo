@@ -25,20 +25,18 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # -- Qt -----------------------------------------------------------------------
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core DBus Qml)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Qml)
 qt_standard_project_setup(REQUIRES 6.8)
 
 # -- Includes -----------------------------------------------------------------
 
 include(CTest)
-include(cmake/LiriAddQmlModule.cmake)
 include(cmake/LiriInstallDirs.cmake)
 
 # -- Subdirectories -----------------------------------------------------------
 
 add_subdirectory(crates)
 add_subdirectory(bin)
-add_subdirectory(imports/services)
 add_subdirectory(shell)
 add_subdirectory(data/settings)
 add_subdirectory(data/systemd)

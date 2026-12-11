@@ -1,21 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 # SPDX-License-Identifier: MIT
 
-# fluo_add_rust_qml_module(<target> URI <uri> ARCHIVE_DIR <dir> EXPORT_DIR <dir>)
+# fluo_add_rust_qml_module(<target> URI <uri> ARCHIVE_DIR <dir> EXPORT_DIR <dir>
+#                          [LIBRARIES <library>...])
 #
-# Assembles a QML module written in Rust with cxx-qt, the Rust counterpart of
-# liri_add_qml_module. Cargo builds the crate, which declares a dynamic QML
-# module, as a static library named after the plugin (the URI with underscores,
+# Assembles a QML module written in Rust with cxx-qt. Cargo builds the crate,
+# which declares a dynamic QML module, as a static library named after the plugin (the URI with underscores,
 # such as Fluo_Services_Brightness) in ARCHIVE_DIR, and exports the qmldir and
 # the qmltypes under EXPORT_DIR/qml_modules. This links the plugin from the
 # static library, because a Rust cdylib hides the two symbols Qt looks for, then
 # builds the module into <build>/qml and installs it to CMAKE_INSTALL_QMLDIR.
+# LIBRARIES are the system libraries that the crate uses.
 #
 # The files that Cargo writes are collected in the global properties
 # FLUO_RUST_QML_FILES, so that the target that runs Cargo can list them as
 # byproducts, and the module is built after the target fluo-rust.
 function(fluo_add_rust_qml_module target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "URI;ARCHIVE_DIR;EXPORT_DIR" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "URI;ARCHIVE_DIR;EXPORT_DIR" "LIBRARIES")
     string(REPLACE "." "/" module_path "${arg_URI}")
     string(REPLACE "." "_" plugin "${arg_URI}")
     set(output_dir "${PROJECT_BINARY_DIR}/qml/${module_path}")
@@ -50,6 +51,7 @@ function(fluo_add_rust_qml_module target)
         Threads::Threads
         ${CMAKE_DL_LIBS}
         m
+        ${arg_LIBRARIES}
     )
     add_dependencies(${target} fluo-rust)
 

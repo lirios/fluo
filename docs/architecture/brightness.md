@@ -71,7 +71,7 @@ wrapper, and Fluo does not use Corrosion, so the build differs in two ways:
   plugin from that archive with a version script that exports only the two
   plugin symbols, and copies the `qmldir` and `plugin.qmltypes` that
   cxx-qt-build writes under `cxxqt/qml_modules/` in the Cargo target directory.
-  The module ends up in `build/qml/` and in `lib/qt6/qml/` like the C++ ones.
+  The module ends up in `build/qml/` and in `lib/qt6/qml/`.
 
 `cargo build --workspace` builds the archive, with `QMAKE` set for cxx-qt.
 Because the crate has no Rust test harness (it would need to link Qt), its logic

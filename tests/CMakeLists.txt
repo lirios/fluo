@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 # SPDX-License-Identifier: CC0-1.0
 
-find_program(DBUS_RUN_SESSION_EXECUTABLE NAMES dbus-run-session REQUIRED)
+# The tests start a private bus of their own
+find_program(DBUS_DAEMON_EXECUTABLE NAMES dbus-daemon REQUIRED)
 
-add_subdirectory(services)
-
-# The tests written in Rust: Cargo builds and runs them against the modules built
-# here, so the project is built first
+# The tests are written in Rust: Cargo builds and runs them against the modules
+# built here, so the project is built first
 if(NOT LIRI_SUPERBUILD)
     set(cargo_locked --locked)
 endif()
@@ -23,6 +22,7 @@ function(fluo_add_qml_test name)
     set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endfunction()
 
+fluo_add_qml_test(accounts)
 fluo_add_qml_test(brightness)
 fluo_add_qml_test(computer)
 fluo_add_qml_test(session)
