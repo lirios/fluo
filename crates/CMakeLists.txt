@@ -8,6 +8,16 @@ set(optimized "$<CONFIG:Release,RelWithDebInfo,MinSizeRel>")
 set(cargo_profile "$<IF:${optimized},release,dev>")
 set(cargo_bin_dir "${cargo_target_dir}/$<IF:${optimized},release,debug>")
 
+# QML modules written in Rust. Cargo writes their files, which the target below
+# lists as byproducts.
+include(${PROJECT_SOURCE_DIR}/cmake/FluoAddRustQmlModule.cmake)
+fluo_add_rust_qml_module(fluobrightnessserviceplugin
+    URI Fluo.Services.Brightness
+    ARCHIVE_DIR "${cargo_bin_dir}"
+    EXPORT_DIR "${cargo_target_dir}/cxxqt"
+)
+get_property(fluo_rust_qml_files GLOBAL PROPERTY FLUO_RUST_QML_FILES)
+
 # The superbuild points Cargo at its own checkouts of Liri crates, which
 # changes Cargo.lock, so only a standalone build can insist on the lock file.
 if(LIRI_SUPERBUILD)
@@ -18,10 +28,13 @@ endif()
 
 # Cargo handles incremental builds for the Rust workspace.
 add_custom_target(fluo-rust ALL
-    COMMAND "${CARGO_EXECUTABLE}" build ${cargo_locked} --workspace
+    # cxx-qt finds Qt through qmake
+    COMMAND "${CMAKE_COMMAND}" -E env "QMAKE=$<TARGET_FILE:Qt6::qmake>"
+        "${CARGO_EXECUTABLE}" build ${cargo_locked} --workspace
         --target-dir "${cargo_target_dir}"
         --profile "${cargo_profile}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    BYPRODUCTS ${fluo_rust_qml_files}
     USES_TERMINAL
     VERBATIM
 )
