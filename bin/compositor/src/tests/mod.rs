@@ -11,7 +11,7 @@ use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 
 use fluo_backlight::Step;
 use smithay::{
-    backend::input::{ButtonState, InputEvent, KeyState},
+    backend::input::{ButtonState, InputEvent, KeyState, Switch, SwitchState},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{Display, Resource},
     utils::{Logical, Point, Rectangle},
@@ -27,7 +27,7 @@ use self::{
 };
 use crate::{
     handlers::ClientState,
-    input::BackendRequest,
+    input::{BackendRequest, PowerKey},
     state::Aurora,
     window::{
         Layout, Window, animation,
@@ -43,6 +43,9 @@ const KEY_ALT: u32 = 56;
 const KEY_F1: u32 = 59;
 const KEY_F12: u32 = 88;
 const KEY_LEFT: u32 = 105;
+const KEY_POWER: u32 = 116;
+const KEY_SLEEP: u32 = 142;
+const KEY_SUSPEND: u32 = 205;
 const KEY_BRIGHTNESSDOWN: u32 = 224;
 const KEY_BRIGHTNESSUP: u32 = 225;
 const KEY_META: u32 = 125;
@@ -256,6 +259,18 @@ impl Harness {
                 time: self.time,
             },
         });
+    }
+
+    fn switch(&mut self, switch: Switch, state: SwitchState) {
+        self.time += 1;
+        self.aurora
+            .process_input::<Backend>(InputEvent::SwitchToggle {
+                event: input::SwitchToggle {
+                    switch,
+                    state,
+                    time: self.time,
+                },
+            });
     }
 
     fn shortcut(&mut self, modifier: u32, key: u32) {
@@ -602,6 +617,68 @@ fn console_and_brightness_keys_ask_the_backend_without_leaking() {
     harness.aurora.backend_requests.clear();
     console_key(&mut harness, KEY_A);
     assert!(harness.aurora.backend_requests.is_empty());
+}
+
+#[test]
+fn power_keys_ask_the_backend_without_leaking() {
+    let mut harness = Harness::new();
+    let (_surface, _window) = harness.open(true);
+
+    for key in [KEY_POWER, KEY_SLEEP, KEY_SUSPEND] {
+        harness.key(key, KeyState::Pressed);
+        harness.key(key, KeyState::Released);
+    }
+    harness.roundtrip();
+    // logind's suspend key is KEY_SLEEP, and its hibernate key KEY_SUSPEND
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [
+            BackendRequest::PowerKey(PowerKey::Power),
+            BackendRequest::PowerKey(PowerKey::Suspend),
+            BackendRequest::PowerKey(PowerKey::Hibernate),
+        ]
+    );
+    for key in [KEY_POWER, KEY_SLEEP, KEY_SUSPEND] {
+        assert!(!harness.client.recorded.keys.contains(&key), "{key}");
+    }
+}
+
+#[test]
+fn the_lid_asks_the_backend() {
+    let mut harness = Harness::new();
+    harness.switch(Switch::Lid, SwitchState::On);
+    harness.switch(Switch::Lid, SwitchState::Off);
+    // Other switches are not the lid
+    harness.switch(Switch::TabletMode, SwitchState::On);
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [
+            BackendRequest::Lid { closed: true },
+            BackendRequest::Lid { closed: false },
+        ]
+    );
+}
+
+#[test]
+fn a_held_power_key_asks_once() {
+    let mut harness = Harness::new();
+    let (_surface, _window) = harness.open(true);
+
+    for _ in 0..3 {
+        harness.key(KEY_POWER, KeyState::Pressed);
+    }
+    harness.key(KEY_POWER, KeyState::Released);
+    harness.roundtrip();
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [BackendRequest::PowerKey(PowerKey::Power)]
+    );
+
+    // The next press is a new one
+    harness.key(KEY_POWER, KeyState::Pressed);
+    harness.key(KEY_POWER, KeyState::Released);
+    assert_eq!(harness.aurora.backend_requests.len(), 2);
+    assert!(!harness.client.recorded.keys.contains(&KEY_POWER));
 }
 
 #[test]

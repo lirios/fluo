@@ -115,9 +115,48 @@ the old one: it unmaps the output, disables the global, and removes it ten
 seconds later, so that clients racing with it don't get a protocol error. Then
 it arranges layers, windows and the lock surface for the new one.
 
+With the lid closed, the built-in panel is not chosen when another screen is
+usable: that is docking, and the windows move to the other screen as for an
+unplugged one. Opening the lid picks the panel again.
+
 The output is named after the connector (`eDP-1`), with its physical size and
 no make or model, because Fluo reads no EDID. Its scale is 1. The pointer starts
 in the middle of the screen.
+
+## Power keys and the lid switch
+
+On a console, the compositor holds logind's `handle-power-key`,
+`handle-suspend-key` and `handle-hibernate-key` inhibitors (`Fluo/Keys`) and
+`handle-lid-switch` (`Fluo/Lid`), in block mode, for as long as it lives
+(`bin/compositor/src/logind.rs`). Nested, it takes none, because the host
+desktop needs them. If it cannot take both, it says so and takes neither, and
+logind goes on handling the keys and the lid.
+
+**Keys.** They are matched by key code, as logind does, so they do not depend
+on the layout, and are caught before the lock screen and exclusive layer
+surfaces get every key:
+
+| Key codes | Key | What it does |
+| --- | --- | --- |
+| `KEY_POWER`, `KEY_POWER2` | Power | Suspends, for now |
+| `KEY_SLEEP` | Suspend | Suspends |
+| `KEY_SUSPEND` | Hibernate | Hibernates |
+
+Only the press asks, and a press of a key already held is ignored. The release
+never reaches a client. The backend asks logind from a thread of its own, so
+that D-Bus never blocks rendering or input, without letting polkit prompt.
+
+**Lid.** libinput reports the lid as a switch, and also when it is already
+closed at startup, right after it adds the device: that one only turns the
+panel off if another screen is usable. Closing the lid then:
+
+- with another usable screen (docked), turns the panel off, and moves the
+  windows there;
+- otherwise suspends.
+
+Opening the lid turns the panel on again. Unplugging the other screen behind a
+closed lid suspends. While another session has the GPU, the lid is only
+remembered, and applied when Fluo gets the GPU back.
 
 ## Frames
 
@@ -156,8 +195,10 @@ needs no root and no udev rule. Without a backlight, the keys do nothing.
 - **One screen and one GPU.** Other screens stay off, and other GPUs unused.
   Multiple screens come later.
 - **logind only.** There is no seatd.
-- **No power keys or lid switch.** libinput reports them, but the compositor
-  does not handle them yet. logind still acts on them.
+- **No power settings.** The power key suspends, and closing the lid suspends
+  unless docked, whatever `logind.conf` says.
+- **The lid is not followed while another session is in front**, because
+  libinput is suspended then.
 - **No EDID.** Outputs have no make, model or serial number.
 - **No scale, rotation or color management.**
 - **No on-screen display** for brightness. The shell is not told when the

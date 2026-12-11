@@ -338,8 +338,10 @@ login session alone, as the session does.
 
 Unlike upstream, the session does not block the power, suspend and hibernate
 keys or the lid switch. Whoever blocks them in logind must handle them, and
-only the compositor reads the input devices. Until it does, logind handles
-them as configured in `logind.conf`.
+only the compositor reads the input devices, so on a console the compositor
+blocks them and handles them: see
+[the tty backend](tty-backend.md#power-keys-and-the-lid-switch). Nested, nobody
+does, and the host desktop keeps them.
 
 If logind is missing or does not know the session, the session runs without
 it.
@@ -361,8 +363,8 @@ These are the inhibitors and who holds them:
 
 | Inhibitor | Mode | Held by |
 | --- | --- | --- |
-| Power, suspend and hibernate keys | block | Nobody yet: logind handles them; later the compositor |
-| Lid switch | block | Nobody yet: logind handles it; later the compositor |
+| Power, suspend and hibernate keys | block | Compositor, on a console (`Fluo/Keys`) |
+| Lid switch | block | Compositor, on a console (`Fluo/Lid`) |
 | Shutdown | delay | Session |
 | Sleep | delay | Shell, which releases it once `LockedHint` is true, or after 2 seconds |
 | Idle, for each ScreenSaver cookie | block | Session |
@@ -418,8 +420,6 @@ The arguments after `--` go to `fluo-compositor`.
 
 ## Current limits
 
-- **Power keys and lid switch:** logind handles them, as configured in
-  `logind.conf`, until the compositor does.
 - **Lock integration** only works on a real login. A nested session has no
   login session of its own.
 - **`Terminal=true` applications** are not started.

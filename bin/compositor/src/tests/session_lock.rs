@@ -73,6 +73,31 @@ fn console_and_brightness_keys_work_on_the_lock_screen() {
 }
 
 #[test]
+fn power_keys_work_on_the_lock_screen() {
+    let mut harness = Harness::shell();
+    let (_lock, _surface, _role) = lock(&mut harness);
+    assert!(harness.aurora.is_locked());
+
+    for key in [KEY_POWER, KEY_SLEEP, KEY_SUSPEND] {
+        harness.key(key, KeyState::Pressed);
+        harness.key(key, KeyState::Released);
+    }
+    harness.roundtrip();
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [
+            BackendRequest::PowerKey(PowerKey::Power),
+            BackendRequest::PowerKey(PowerKey::Suspend),
+            BackendRequest::PowerKey(PowerKey::Hibernate),
+        ]
+    );
+    // The lock screen never saw them
+    for key in [KEY_POWER, KEY_SLEEP, KEY_SUSPEND] {
+        assert!(!harness.client.recorded.keys.contains(&key), "{key}");
+    }
+}
+
+#[test]
 fn a_locked_session_takes_no_input() {
     let mut harness = Harness::shell();
     let (_first_surface, first) = harness.open(true);

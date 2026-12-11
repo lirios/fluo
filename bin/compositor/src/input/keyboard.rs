@@ -11,7 +11,7 @@ use smithay::{
 
 use fluo_backlight::Step;
 
-use super::BackendRequest;
+use super::{BackendRequest, PowerKey};
 use crate::{
     state::Aurora,
     window::{Layout, Window},
@@ -38,6 +38,24 @@ pub(crate) struct Switcher {
     previewed: Vec<Window>,
 }
 
+/// Linux key codes, which libinput reports and XKB offsets by 8
+const KEY_POWER: u32 = 116;
+const KEY_SLEEP: u32 = 142;
+const KEY_SUSPEND: u32 = 205;
+const KEY_POWER2: u32 = 0x164;
+const XKB_OFFSET: u32 = 8;
+
+/// The keys logind acts on, by key code as logind does, whatever the layout:
+/// its suspend key is `KEY_SLEEP`, and its hibernate key `KEY_SUSPEND`.
+fn power_key(code: Keycode) -> Option<PowerKey> {
+    match code.raw().checked_sub(XKB_OFFSET)? {
+        KEY_POWER | KEY_POWER2 => Some(PowerKey::Power),
+        KEY_SLEEP => Some(PowerKey::Suspend),
+        KEY_SUSPEND => Some(PowerKey::Hibernate),
+        _ => None,
+    }
+}
+
 /// Keys for what only the backend can do. Ctrl+Alt+F1 to F12 produce the
 /// keysyms that switch virtual terminals.
 fn backend_request(key: Keysym) -> Option<BackendRequest> {
@@ -52,11 +70,6 @@ fn backend_request(key: Keysym) -> Option<BackendRequest> {
     }
 }
 
-// TODO: handle XF86PowerOff, XF86Sleep, XF86Suspend and XF86Hibernate, which
-// clients get for now, holding logind's handle-power-key, handle-suspend-key and
-// handle-hibernate-key inhibitors while Fluo does; logind acts on them until
-// then. They must work on the lock screen too, where every other key goes to
-// the shell.
 fn shortcut(modifiers: &ModifiersState, key: Keysym) -> Option<Action> {
     let backwards = modifiers.shift;
     if modifiers.ctrl {
@@ -106,6 +119,14 @@ impl Aurora {
                         true => FilterResult::Intercept(None),
                         false => FilterResult::Forward,
                     };
+                }
+                // The power keys work on the lock screen too. A key held down
+                // asks once: its repeats arrive while it is still suppressed.
+                if let Some(key) = power_key(code) {
+                    if aurora.suppressed_keys.insert(code) {
+                        aurora.backend_requests.push(BackendRequest::PowerKey(key));
+                    }
+                    return FilterResult::Intercept(None);
                 }
                 // Switching away and the backlight work on the lock screen too
                 if let Some(request) = backend_request(handle.modified_sym()) {
@@ -258,6 +279,21 @@ mod tests {
             assert_eq!(shortcut(&modifiers(false, false, false), key), None);
         }
         assert_eq!(shortcut(&modifiers(true, false, false), Keysym::q), None);
+    }
+
+    #[test]
+    fn power_keys_follow_logind_key_codes() {
+        let code = |linux: u32| Keycode::new(linux + XKB_OFFSET);
+        assert_eq!(power_key(code(116)), Some(PowerKey::Power));
+        assert_eq!(power_key(code(0x164)), Some(PowerKey::Power));
+        // Not the other way round
+        assert_eq!(power_key(code(142)), Some(PowerKey::Suspend));
+        assert_eq!(power_key(code(205)), Some(PowerKey::Hibernate));
+        for linux in [0, 30, 59, 224, 225] {
+            assert_eq!(power_key(code(linux)), None, "{linux}");
+        }
+        // Not a Linux key code at all
+        assert_eq!(power_key(Keycode::new(3)), None);
     }
 
     #[test]

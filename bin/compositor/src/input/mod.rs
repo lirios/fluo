@@ -9,7 +9,7 @@ mod pointer;
 mod touch;
 
 use smithay::{
-    backend::input::{InputBackend, InputEvent},
+    backend::input::{InputBackend, InputEvent, Switch, SwitchState, SwitchToggleEvent},
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
@@ -31,6 +31,21 @@ pub(crate) enum BackendRequest {
     /// Switch to a virtual terminal, counted from 1
     SwitchVt(i32),
     Brightness(fluo_backlight::Step),
+    /// A key logind would have acted on, if the compositor did not hold it
+    PowerKey(PowerKey),
+    /// The lid was closed or opened, or already was closed at startup. Only
+    /// the backend knows whether another screen is on.
+    Lid {
+        closed: bool,
+    },
+}
+
+/// The keys that logind handles by itself unless something holds them back
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PowerKey {
+    Power,
+    Suspend,
+    Hibernate,
 }
 
 /// What is under a point of the output.
@@ -111,6 +126,15 @@ impl Aurora {
             })
     }
 
+    /// Only a libinput backend reports switches.
+    fn switch_toggle<B: InputBackend>(&mut self, event: B::SwitchToggleEvent) {
+        if event.switch() == Some(Switch::Lid) {
+            self.backend_requests.push(BackendRequest::Lid {
+                closed: event.state() == SwitchState::On,
+            });
+        }
+    }
+
     pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
         match input {
             InputEvent::Keyboard { event, .. } => self.keyboard_key::<B>(event),
@@ -123,10 +147,7 @@ impl Aurora {
             InputEvent::TouchUp { event, .. } => self.touch_up::<B>(event),
             InputEvent::TouchFrame { .. } => self.seat.get_touch().unwrap().frame(self),
             InputEvent::TouchCancel { .. } => self.cancel_touches(),
-            // TODO: suspend when the lid closes, unless docked or an external
-            // screen is on, holding logind's handle-lid-switch inhibitor while
-            // Fluo does. Only a libinput backend reports switches.
-            InputEvent::SwitchToggle { .. } => {}
+            InputEvent::SwitchToggle { event } => self.switch_toggle::<B>(event),
             _ => {}
         }
     }

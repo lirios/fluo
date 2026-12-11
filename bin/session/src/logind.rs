@@ -7,9 +7,8 @@
 //! Locking is the shell's business: it follows the session's Lock and Unlock
 //! signals, sets LockedHint and delays sleep itself.
 //!
-//! TODO: the power, suspend and hibernate keys and the lid switch stay with
-//! logind until the compositor handles them. The compositor, not the session,
-//! will block them in logind then, because it reads the input devices.
+//! The power, suspend and hibernate keys and the lid switch are not blocked
+//! here: the compositor does, because it reads the input devices.
 
 use fluo_logind::{Inhibitor, Login};
 use futures_util::StreamExt;

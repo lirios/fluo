@@ -48,19 +48,20 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
-        input::{Device as InputDevice, Libinput},
+        input::{Device as InputDevice, Libinput, event::switch::Switch},
         wayland_server::{Display, DisplayHandle, backend::GlobalId},
     },
     utils::{DeviceFd, Transform},
 };
 
 use self::{
-    outputs::{ConnectorInfo, choose_connector, choose_mode, scan},
+    outputs::{ConnectorInfo, choose_connector, choose_mode, docked, scan},
     session::LogindSession,
 };
 use crate::{
     cursor::Cursors,
     input::BackendRequest,
+    logind::{self, Outcome},
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
@@ -117,6 +118,16 @@ pub(crate) struct Tty {
     /// The backlight device of the screen, and the way to set it.
     backlight: Option<String>,
     brightness: Option<Writer>,
+    /// Holds the power keys and the lid switch back from logind, which acts
+    /// on them itself without it.
+    power: Option<logind::Handler>,
+    /// Whether the lid is closed, as the last event told
+    lid_closed: bool,
+    /// Whether the lid is closed with another screen on
+    docked: bool,
+    /// Set while libinput adds a lid switch, which reports a closed lid
+    /// without anyone closing it
+    lid_added: bool,
     display: DisplayHandle,
     handle: LoopHandle<'static, Runtime<Tty>>,
     start: Instant,
@@ -209,6 +220,18 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     )
     .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
     .ok();
+    // Only here: nested, the keys and the lid belong to the host desktop
+    let (power, power_outcomes) =
+        match logind::Handler::start(session.controller().connection().inner()) {
+            Ok((handler, outcomes)) => (Some(handler), Some(outcomes)),
+            Err(error) => {
+                eprintln!(
+                    "Could not take the power keys and the lid switch from logind, \
+                     which keeps handling them: {error}"
+                );
+                (None, None)
+            }
+        };
 
     let mut tty = Tty {
         paused: !session.is_active(),
@@ -221,6 +244,10 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         cursors: Cursors::from_env(),
         backlight: None,
         brightness,
+        power,
+        lid_closed: false,
+        docked: false,
+        lid_added: false,
         display: display_handle.clone(),
         handle: handle.clone(),
         start: Instant::now(),
@@ -248,6 +275,17 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     handle.insert_source(UdevBackend::new(&seat)?, move |event, _, runtime| {
         udev(runtime, event, &signal)
     })?;
+    if let Some(outcomes) = power_outcomes {
+        handle.insert_source(outcomes, |event, _, _| {
+            if let Channel::Msg(Outcome {
+                action,
+                result: Err(error),
+            }) = event
+            {
+                eprintln!("logind could not {}: {error}", action.name());
+            }
+        })?;
+    }
     handle.insert_source(logind_events, |event, _, runtime| {
         if let Channel::Msg(event) = event {
             logind(runtime, event);
@@ -279,7 +317,17 @@ impl Tty {
                 return;
             }
         };
-        let chosen = choose_connector(&connectors).map(|index| &connectors[index]);
+        let chosen = choose_connector(&connectors, self.lid_closed).map(|index| &connectors[index]);
+        // Unplugging the other screen behind a closed lid leaves only the
+        // panel, and nobody to look at it
+        let undocked = std::mem::replace(&mut self.docked, docked(&connectors, self.lid_closed))
+            && !self.docked;
+        if undocked
+            && let Some(power) = &self.power
+            && let Some(action) = logind::lid_closed_action(false, false)
+        {
+            power.perform(action);
+        }
         self.choose_backlight(chosen.map(|connector| connector.name.as_str()));
         let current = self.driven.as_ref().map(|driven| driven.connector);
         if current == chosen.map(|connector| connector.handle) {
@@ -382,11 +430,31 @@ impl Tty {
         self.backlight = preferred(&devices, connector).map(|index| devices[index].name.clone());
     }
 
-    fn fulfil(&mut self, request: BackendRequest) {
+    fn fulfil(&mut self, aurora: &mut Aurora, request: BackendRequest) {
         match request {
             BackendRequest::SwitchVt(vt) => {
                 if let Err(error) = self.session.change_vt(vt) {
                     eprintln!("Could not switch to console {vt}: {error}");
+                }
+            }
+            BackendRequest::PowerKey(key) => {
+                // Without the inhibitors, logind acts on the key itself
+                if let Some(power) = &self.power {
+                    power.perform(logind::action_for(key));
+                }
+            }
+            BackendRequest::Lid { closed } => {
+                self.lid_closed = closed;
+                // Turns the panel off or on, and moves the windows. Another
+                // session has the GPU now: coming back looks at the screens.
+                if !self.paused {
+                    self.update_outputs(aurora);
+                }
+                if closed
+                    && let Some(power) = &self.power
+                    && let Some(action) = logind::lid_closed_action(self.docked, self.lid_added)
+                {
+                    power.perform(action);
                 }
             }
             BackendRequest::Brightness(step) => {
@@ -566,10 +634,19 @@ fn vblank(runtime: &mut Runtime<Tty>, crtc: crtc::Handle) {
 fn input(runtime: &mut Runtime<Tty>, mut event: InputEvent<LibinputInputBackend>) {
     if let InputEvent::DeviceAdded { device } = &mut event {
         set_up(device);
+        // libinput reports a closed lid right after adding its switch, among
+        // the events it already has: it ends with them
+        if device.switch_has_switch(Switch::Lid) == Ok(true) {
+            runtime.backend.lid_added = true;
+            runtime
+                .backend
+                .handle
+                .insert_idle(|runtime| runtime.backend.lid_added = false);
+        }
     }
     runtime.aurora.process_input(event);
     for request in std::mem::take(&mut runtime.aurora.backend_requests) {
-        runtime.backend.fulfil(request);
+        runtime.backend.fulfil(&mut runtime.aurora, request);
     }
     runtime.redraw = true;
 }

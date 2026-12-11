@@ -73,9 +73,24 @@ pub(super) fn scan(device: &impl ControlDevice) -> io::Result<Vec<ConnectorInfo>
     Ok(connectors)
 }
 
+/// Whether the lid is closed with another screen to use instead of the
+/// built-in panel, which is then off.
+pub(super) fn docked(connectors: &[ConnectorInfo], lid_closed: bool) -> bool {
+    lid_closed
+        && connectors
+            .iter()
+            .any(|connector| connector.usable() && !connector.built_in())
+}
+
 /// The connector to drive: the built-in panel, or else the first screen
-/// plugged in.
-pub(super) fn choose_connector(connectors: &[ConnectorInfo]) -> Option<usize> {
+/// plugged in. Not the panel behind a closed lid, unless it is all there is:
+/// then the system is about to sleep.
+pub(super) fn choose_connector(connectors: &[ConnectorInfo], lid_closed: bool) -> Option<usize> {
+    if docked(connectors, lid_closed) {
+        return connectors
+            .iter()
+            .position(|connector| connector.usable() && !connector.built_in());
+    }
     connectors
         .iter()
         .position(|connector| connector.usable() && connector.built_in())
@@ -135,7 +150,7 @@ mod tests {
             connector(1, Interface::HDMIA, true),
             connector(2, Interface::EmbeddedDisplayPort, true),
         ];
-        assert_eq!(choose_connector(&connectors), Some(1));
+        assert_eq!(choose_connector(&connectors, false), Some(1));
     }
 
     #[test]
@@ -146,9 +161,39 @@ mod tests {
             connector(3, Interface::HDMIA, true),
             connector(4, Interface::DVID, true),
         ];
-        assert_eq!(choose_connector(&connectors), Some(2));
-        assert_eq!(choose_connector(&connectors[..2]), None);
-        assert_eq!(choose_connector(&[]), None);
+        assert_eq!(choose_connector(&connectors, false), Some(2));
+        assert_eq!(choose_connector(&connectors[..2], false), None);
+        assert_eq!(choose_connector(&[], false), None);
+    }
+
+    #[test]
+    fn a_closed_lid_turns_the_panel_off_when_there_is_another_screen() {
+        let connectors = [
+            connector(1, Interface::EmbeddedDisplayPort, true),
+            connector(2, Interface::HDMIA, true),
+        ];
+        assert!(docked(&connectors, true));
+        assert_eq!(choose_connector(&connectors, true), Some(1));
+        // Open again, the panel comes back
+        assert!(!docked(&connectors, false));
+        assert_eq!(choose_connector(&connectors, false), Some(0));
+    }
+
+    #[test]
+    fn a_closed_lid_keeps_the_only_screen() {
+        let panel = [connector(1, Interface::EmbeddedDisplayPort, true)];
+        assert!(!docked(&panel, true));
+        assert_eq!(choose_connector(&panel, true), Some(0));
+        // An external screen that is not plugged in, or cannot be used
+        let mut unusable = connector(3, Interface::DisplayPort, true);
+        unusable.modes.clear();
+        let connectors = [
+            panel[0].clone(),
+            connector(2, Interface::HDMIA, false),
+            unusable,
+        ];
+        assert!(!docked(&connectors, true));
+        assert_eq!(choose_connector(&connectors, true), Some(0));
     }
 
     #[test]
@@ -158,7 +203,10 @@ mod tests {
         let mut no_crtcs = connector(2, Interface::HDMIA, true);
         no_crtcs.crtcs.clear();
         let fine = connector(3, Interface::DisplayPort, true);
-        assert_eq!(choose_connector(&[no_modes, no_crtcs, fine]), Some(2));
+        assert_eq!(
+            choose_connector(&[no_modes, no_crtcs, fine], false),
+            Some(2)
+        );
     }
 
     #[test]

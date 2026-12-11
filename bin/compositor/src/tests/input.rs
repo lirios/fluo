@@ -6,8 +6,8 @@
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, DeviceCapability, Event, InputBackend, KeyState,
     KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
-    TouchDownEvent, TouchEvent, TouchFrameEvent, TouchMotionEvent, TouchSlot, TouchUpEvent,
-    UnusedEvent,
+    Switch, SwitchState, SwitchToggleEvent, TouchDownEvent, TouchEvent, TouchFrameEvent,
+    TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
 };
 
 pub(super) struct Backend;
@@ -49,6 +49,23 @@ macro_rules! event {
             }
         }
     };
+}
+
+pub(super) struct SwitchToggle {
+    pub(super) switch: Switch,
+    pub(super) state: SwitchState,
+    pub(super) time: u32,
+}
+event!(SwitchToggle);
+
+impl SwitchToggleEvent<Backend> for SwitchToggle {
+    fn switch(&self) -> Option<Switch> {
+        Some(self.switch)
+    }
+
+    fn state(&self) -> SwitchState {
+        self.state
+    }
 }
 
 pub(super) struct Key {
@@ -205,6 +222,6 @@ impl InputBackend for Backend {
     type TabletToolProximityEvent = UnusedEvent;
     type TabletToolTipEvent = UnusedEvent;
     type TabletToolButtonEvent = UnusedEvent;
-    type SwitchToggleEvent = UnusedEvent;
+    type SwitchToggleEvent = SwitchToggle;
     type SpecialEvent = ();
 }
