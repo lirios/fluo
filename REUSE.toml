@@ -32,3 +32,23 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 path = ".agents/skills/git-commit/SKILL.md"
 SPDX-FileCopyrightText = "2026 Pier Luigi Fiorini"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "wallpapers/Saint-Raphael_1.jpg"
+SPDX-FileCopyrightText = "2016 Pierre Jacquier"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "wallpapers/Saint-Raphael_2.jpg"
+SPDX-FileCopyrightText = "2016 Pierre Jacquier"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "wallpapers/background_02.png"
+SPDX-FileCopyrightText = "2014 Midhun Harikumar"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+path = "wallpapers/material-02-a.png"
+SPDX-FileCopyrightText = "2014 Midhun Harikumar"
+SPDX-License-Identifier = "CC-BY-SA-4.0"
