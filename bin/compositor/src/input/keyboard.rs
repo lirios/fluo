@@ -35,6 +35,11 @@ pub(crate) struct Switcher {
     previewed: Vec<Window>,
 }
 
+// TODO: handle XF86PowerOff, XF86Sleep, XF86Suspend and XF86Hibernate, which
+// clients get for now, holding logind's handle-power-key, handle-suspend-key and
+// handle-hibernate-key inhibitors while Fluo does; logind acts on them until
+// then. They must work on the lock screen too, where every other key goes to
+// the shell.
 fn shortcut(modifiers: &ModifiersState, key: Keysym) -> Option<Action> {
     let backwards = modifiers.shift;
     if modifiers.ctrl {

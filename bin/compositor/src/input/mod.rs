@@ -113,6 +113,10 @@ impl Aurora {
             InputEvent::TouchUp { event, .. } => self.touch_up::<B>(event),
             InputEvent::TouchFrame { .. } => self.seat.get_touch().unwrap().frame(self),
             InputEvent::TouchCancel { .. } => self.cancel_touches(),
+            // TODO: suspend when the lid closes, unless docked or an external
+            // screen is on, holding logind's handle-lid-switch inhibitor while
+            // Fluo does. Only a libinput backend reports switches.
+            InputEvent::SwitchToggle { .. } => {}
             _ => {}
         }
     }
