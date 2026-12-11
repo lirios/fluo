@@ -17,10 +17,10 @@ impl Aurora {
     fn set_decoration_mode(&mut self, toplevel: &ToplevelSurface, mode: Mode) {
         toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
         // A maximized or tiled window needs a new size to keep filling its area
-        if let Some(window) = self.window_for(toplevel.wl_surface()) {
-            if !window.state().minimized {
-                self.reapply_arrangement(&window);
-            }
+        if let Some(window) = self.window_for(toplevel.wl_surface())
+            && !window.state().minimized
+        {
+            self.reapply_arrangement(&window);
         }
         // The protocol wants a configure in reply even if nothing changed
         if toplevel.is_initial_configure_sent() {

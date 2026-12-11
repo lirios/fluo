@@ -191,10 +191,10 @@ impl Aurora {
         }
 
         send(self);
-        if let Some(Target::Decoration(window, part)) = target {
-            if button == BTN_LEFT {
-                self.press_decoration(&window, part, location, serial, time);
-            }
+        if let Some(Target::Decoration(window, part)) = target
+            && button == BTN_LEFT
+        {
+            self.press_decoration(&window, part, location, serial, time);
         }
     }
 

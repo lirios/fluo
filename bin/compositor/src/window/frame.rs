@@ -114,10 +114,10 @@ pub(crate) fn part_at(
         return None;
     }
     let from_right = size.w - BORDER - 1 - x;
-    if from_right >= 0 {
-        if let Some(button) = Button::FROM_RIGHT.get((from_right / BUTTON_WIDTH) as usize) {
-            return Some(Part::Button(*button));
-        }
+    if from_right >= 0
+        && let Some(button) = Button::FROM_RIGHT.get((from_right / BUTTON_WIDTH) as usize)
+    {
+        return Some(Part::Button(*button));
     }
     Some(Part::Titlebar)
 }

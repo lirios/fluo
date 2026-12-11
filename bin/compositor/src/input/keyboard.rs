@@ -198,10 +198,10 @@ impl Aurora {
     }
 
     pub(crate) fn finish_switch(&mut self) {
-        if let Some(switcher) = self.switcher.take() {
-            if let Some(window) = switcher.windows.get(switcher.selected) {
-                self.activate_window(window);
-            }
+        if let Some(switcher) = self.switcher.take()
+            && let Some(window) = switcher.windows.get(switcher.selected)
+        {
+            self.activate_window(window);
         }
     }
 }

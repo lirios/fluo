@@ -111,17 +111,18 @@ impl Aurora {
         let pointer = self.seat.get_pointer().unwrap();
         let location = pointer.current_location().to_i32_round();
         let mut surfaces = Vec::new();
-        if let CursorImageStatus::Surface(surface) = &self.cursor_status {
-            if self.pointer.cursor.is_none() && surface.alive() {
-                let hotspot = with_states(surface, |states| {
-                    states
-                        .data_map
-                        .get::<CursorImageSurfaceData>()
-                        .map(|data| data.lock().unwrap().hotspot)
-                        .unwrap_or_default()
-                });
-                surfaces.push((surface.clone(), location - hotspot));
-            }
+        if let CursorImageStatus::Surface(surface) = &self.cursor_status
+            && self.pointer.cursor.is_none()
+            && surface.alive()
+        {
+            let hotspot = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<CursorImageSurfaceData>()
+                    .map(|data| data.lock().unwrap().hotspot)
+                    .unwrap_or_default()
+            });
+            surfaces.push((surface.clone(), location - hotspot));
         }
         if let Some(icon) = self.dnd_icon.as_ref().filter(|icon| icon.alive()) {
             surfaces.push((icon.clone(), location));

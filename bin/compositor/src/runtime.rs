@@ -72,11 +72,11 @@ pub(crate) fn run<B: 'static>(
         if std::mem::take(&mut runtime.redraw) {
             request_redraw(&runtime.backend);
         }
-        if let Err(error) = runtime.display.flush_clients() {
-            if error.kind() != io::ErrorKind::WouldBlock {
-                runtime.error.get_or_insert_with(|| Box::new(error));
-                signal.stop();
-            }
+        if let Err(error) = runtime.display.flush_clients()
+            && error.kind() != io::ErrorKind::WouldBlock
+        {
+            runtime.error.get_or_insert_with(|| Box::new(error));
+            signal.stop();
         }
     })?;
 

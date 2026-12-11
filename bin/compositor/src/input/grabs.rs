@@ -204,10 +204,10 @@ impl MoveGrab {
         }
         let mut moved = self.origin + delta.to_i32_round();
         // The titlebar must not disappear above the work area
-        if let Some(area) = aurora.work_area() {
-            if window.is_decorated() {
-                moved.y = moved.y.max(area.loc.y);
-            }
+        if let Some(area) = aurora.work_area()
+            && window.is_decorated()
+        {
+            moved.y = moved.y.max(area.loc.y);
         }
         aurora.move_window(&window, moved);
     }

@@ -55,12 +55,11 @@ impl Aurora {
 
     pub(super) fn commit_popup(&mut self, surface: &WlSurface) {
         self.popups.commit(surface);
-        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
-            if !popup.is_initial_configure_sent() {
-                if let Err(error) = popup.send_configure() {
-                    eprintln!("Could not configure popup: {error}");
-                }
-            }
+        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
+            && !popup.is_initial_configure_sent()
+            && let Err(error) = popup.send_configure()
+        {
+            eprintln!("Could not configure popup: {error}");
         }
     }
 
@@ -293,10 +292,10 @@ impl XdgShellHandler for Aurora {
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        if let Some(window) = self.window_for(surface.wl_surface()) {
-            if window.state().layout == Layout::Maximized {
-                self.set_layout(&window, Layout::Floating);
-            }
+        if let Some(window) = self.window_for(surface.wl_surface())
+            && window.state().layout == Layout::Maximized
+        {
+            self.set_layout(&window, Layout::Floating);
         }
         self.answer_request(&surface);
     }

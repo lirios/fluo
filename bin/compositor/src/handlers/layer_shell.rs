@@ -45,10 +45,10 @@ impl Aurora {
             let mut map = layer_map_for_output(&output);
             let before = map.non_exclusive_zone();
             map.arrange();
-            if !configured {
-                if let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL) {
-                    layer.layer_surface().send_configure();
-                }
+            if !configured
+                && let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+            {
+                layer.layer_surface().send_configure();
             }
             let resized = map.non_exclusive_zone() != before;
             // The map is a lock guard that window management needs to take again
