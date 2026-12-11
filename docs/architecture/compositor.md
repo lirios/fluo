@@ -28,6 +28,7 @@ schemas are not installed, it says so and uses the defaults below.
 | Key | Values | Default |
 | --- | --- | --- |
 | `power-button-action` | `interactive`, `suspend`, `hibernate`, `power-off`, `nothing` | `interactive` |
+| `power-button-long-press-action` | `nothing`, `suspend`, `hibernate`, `power-off` | `nothing` |
 | `lid-close-action` | `suspend`, `hibernate`, `lock`, `nothing` | `suspend` |
 | `lid-close-action-on-ac` | the same | `suspend` |
 
@@ -40,6 +41,13 @@ A value that is not one of these keeps the key's default.
 - **Power button** (`KEY_POWER` and `KEY_POWER2`) does what
   `power-button-action` says. `interactive` should ask the shell to show its
   power choices, but the shell cannot be told yet, so it suspends.
+- **Holding the power button** for 5 seconds, as long as logind waits, does
+  `power-button-long-press-action` instead, and releasing the button after
+  that does nothing. The default is `nothing`, as in logind. When it is
+  something else, a short press acts on release, because that is when Fluo
+  knows it was short. When both would do the same thing, there is nothing to
+  tell apart, and the button acts as soon as it is pressed. Leaving the
+  console while the button is down does neither.
 - **Lid closed** does what `lid-close-action` says on battery, and
   `lid-close-action-on-ac` while the mains power the system. Neither applies
   when another screen is in use: then the built-in screen goes off and nothing
@@ -69,5 +77,7 @@ let polkit ask for a password: an active local session may do them without.
 
 - **`interactive` suspends**, until a private protocol lets the compositor ask
   the shell to show its power choices.
-- **No long press** of the power button.
+- **Long press** only for the power button, with a fixed duration. logind also
+  has one for the suspend and hibernate keys, which by default hibernates for
+  the suspend key. Fluo does nothing for them.
 - **No setting for the docked case**: it always turns the built-in screen off.

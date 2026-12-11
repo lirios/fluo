@@ -60,9 +60,9 @@ use self::{
 };
 use crate::{
     cursor::Cursors,
-    input::BackendRequest,
-    logind::{self, Outcome},
-    power::{self, Policy, Settings},
+    input::{BackendRequest, PowerKey},
+    logind::{self, Outcome, Request},
+    power::{self, Policy, PowerPress, Settings},
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
@@ -91,6 +91,14 @@ enum Frame {
     Queued,
     /// Queued, and something changed since.
     QueuedAndDirty,
+}
+
+/// A power button that is down, when holding it down does something else.
+struct HeldPowerKey {
+    /// Ends the wait, and does that
+    timer: RegistrationToken,
+    /// What releasing it before does
+    short: Option<Request>,
 }
 
 /// The screen Fluo drives.
@@ -125,6 +133,7 @@ pub(crate) struct Tty {
     /// What the power keys and the lid do, from the settings
     policy: Policy,
     settings: Option<Settings>,
+    power_key: Option<HeldPowerKey>,
     /// Whether the lid is closed, as the last event told
     lid_closed: bool,
     /// Whether the lid is closed with another screen on
@@ -261,6 +270,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         power,
         policy,
         settings,
+        power_key: None,
         lid_closed: false,
         docked: false,
         lid_added: false,
@@ -459,12 +469,13 @@ impl Tty {
                     eprintln!("Could not switch to console {vt}: {error}");
                 }
             }
+            // Without the inhibitors, logind acts on the keys itself
+            BackendRequest::PowerKey(PowerKey::Power) => self.power_pressed(),
             BackendRequest::PowerKey(key) => {
-                // Without the inhibitors, logind acts on the key itself
-                if let (Some(power), Some(request)) = (&self.power, self.policy.key(key)) {
-                    power.perform(request);
-                }
+                self.perform(self.policy.key(key));
             }
+            BackendRequest::PowerKeyReleased(PowerKey::Power) => self.power_released(),
+            BackendRequest::PowerKeyReleased(_) => {}
             BackendRequest::Lid { closed } => {
                 self.lid_closed = closed;
                 // Turns the panel off or on, and moves the windows. Another
@@ -495,16 +506,67 @@ impl Tty {
         }
     }
 
+    /// Asks logind for something, when Fluo handles the keys and the lid.
+    fn perform(&self, request: Option<Request>) {
+        if let (Some(power), Some(request)) = (&self.power, request) {
+            power.perform(request);
+        }
+    }
+
+    /// The power button went down: it acts, or waits to see for how long.
+    fn power_pressed(&mut self) {
+        if self.power.is_none() {
+            return;
+        }
+        let (short, long) = match self.policy.power_pressed() {
+            PowerPress::Now(request) => {
+                self.perform(request);
+                return;
+            }
+            PowerPress::Wait { short, long } => (short, long),
+        };
+        // The other power button key, pressed too
+        self.release_power_key();
+        let timer = self.handle.insert_source(
+            Timer::from_duration(power::LONG_PRESS),
+            move |_, _, runtime| {
+                let tty = &mut runtime.backend;
+                tty.power_key = None;
+                tty.perform(Some(long));
+                TimeoutAction::Drop
+            },
+        );
+        match timer {
+            Ok(timer) => self.power_key = Some(HeldPowerKey { timer, short }),
+            Err(error) => {
+                eprintln!("Could not wait for a long press of the power button: {error}");
+                self.perform(short);
+            }
+        }
+    }
+
+    /// The power button came up: a short press, unless it was held long
+    /// enough already.
+    fn power_released(&mut self) {
+        let short = self.release_power_key();
+        self.perform(short);
+    }
+
+    /// Stops waiting for a long press, and tells what a short one does.
+    fn release_power_key(&mut self) -> Option<Request> {
+        let held = self.power_key.take()?;
+        self.handle.remove(held.timer);
+        held.short
+    }
+
     /// Does what the settings say a closed lid does. Without the inhibitor,
     /// logind does it.
     fn lid_closed_request(&self, docked: bool, at_startup: bool) {
-        let Some(power) = &self.power else {
+        if self.power.is_none() {
             return;
-        };
-        let on_ac = power::on_ac(Path::new(power::POWER_SUPPLY));
-        if let Some(request) = self.policy.lid_closed(docked, at_startup, on_ac) {
-            power.perform(request);
         }
+        let on_ac = power::on_ac(Path::new(power::POWER_SUPPLY));
+        self.perform(self.policy.lid_closed(docked, at_startup, on_ac));
     }
 
     /// Whether logind means this device by its numbers.
@@ -519,6 +581,8 @@ impl Tty {
         }
         self.paused = true;
         self.outputs.pause();
+        // The release goes to the other session, and is no short press
+        self.release_power_key();
         // The key releases go to the other session
         aurora.release_all_keys(self.start.elapsed().as_millis() as u32);
         if let Some(driven) = &mut self.driven {

@@ -7,6 +7,12 @@
     <value nick="power-off" value="3"/>
     <value nick="nothing" value="4"/>
   </enum>
+  <enum id="io.liri.fluo.PowerButtonLongPressAction">
+    <value nick="nothing" value="0"/>
+    <value nick="suspend" value="1"/>
+    <value nick="hibernate" value="2"/>
+    <value nick="power-off" value="3"/>
+  </enum>
   <enum id="io.liri.fluo.LidCloseAction">
     <value nick="suspend" value="0"/>
     <value nick="hibernate" value="1"/>
@@ -21,6 +27,18 @@
         What pressing the power button does.
         Possible values are "interactive" (ask what to do), "suspend",
         "hibernate", "power-off" or "nothing".
+        Until the shell can be asked, "interactive" suspends.
+      </description>
+    </key>
+    <key name="power-button-long-press-action" enum="io.liri.fluo.PowerButtonLongPressAction">
+      <default>nothing</default>
+      <summary>Power Button, Held Down</summary>
+      <description>
+        What holding the power button down for 5 seconds does, instead of
+        what pressing it does. When it is not "nothing", pressing the button
+        does its action once the button is released, because Fluo cannot tell
+        a press from a long one before that.
+        Possible values are "nothing", "suspend", "hibernate" or "power-off".
       </description>
     </key>
     <key name="lid-close-action" enum="io.liri.fluo.LidCloseAction">

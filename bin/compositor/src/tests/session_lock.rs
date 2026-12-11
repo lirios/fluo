@@ -87,8 +87,11 @@ fn power_keys_work_on_the_lock_screen() {
         harness.aurora.backend_requests,
         [
             BackendRequest::PowerKey(PowerKey::Power),
+            BackendRequest::PowerKeyReleased(PowerKey::Power),
             BackendRequest::PowerKey(PowerKey::Suspend),
+            BackendRequest::PowerKeyReleased(PowerKey::Suspend),
             BackendRequest::PowerKey(PowerKey::Hibernate),
+            BackendRequest::PowerKeyReleased(PowerKey::Hibernate),
         ]
     );
     // The lock screen never saw them

@@ -634,8 +634,11 @@ fn power_keys_ask_the_backend_without_leaking() {
         harness.aurora.backend_requests,
         [
             BackendRequest::PowerKey(PowerKey::Power),
+            BackendRequest::PowerKeyReleased(PowerKey::Power),
             BackendRequest::PowerKey(PowerKey::Suspend),
+            BackendRequest::PowerKeyReleased(PowerKey::Suspend),
             BackendRequest::PowerKey(PowerKey::Hibernate),
+            BackendRequest::PowerKeyReleased(PowerKey::Hibernate),
         ]
     );
     for key in [KEY_POWER, KEY_SLEEP, KEY_SUSPEND] {
@@ -671,13 +674,16 @@ fn a_held_power_key_asks_once() {
     harness.roundtrip();
     assert_eq!(
         harness.aurora.backend_requests,
-        [BackendRequest::PowerKey(PowerKey::Power)]
+        [
+            BackendRequest::PowerKey(PowerKey::Power),
+            BackendRequest::PowerKeyReleased(PowerKey::Power),
+        ]
     );
 
     // The next press is a new one
     harness.key(KEY_POWER, KeyState::Pressed);
     harness.key(KEY_POWER, KeyState::Released);
-    assert_eq!(harness.aurora.backend_requests.len(), 2);
+    assert_eq!(harness.aurora.backend_requests.len(), 4);
     assert!(!harness.client.recorded.keys.contains(&KEY_POWER));
 }
 

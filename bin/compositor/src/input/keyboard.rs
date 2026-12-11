@@ -115,10 +115,16 @@ impl Aurora {
             |aurora, modifiers, handle| {
                 // A client must not see the release of a key whose press it never got
                 if state == KeyState::Released {
-                    return match aurora.suppressed_keys.remove(&code) {
-                        true => FilterResult::Intercept(None),
-                        false => FilterResult::Forward,
-                    };
+                    if !aurora.suppressed_keys.remove(&code) {
+                        return FilterResult::Forward;
+                    }
+                    // How long the power button was held matters
+                    if let Some(key) = power_key(code) {
+                        aurora
+                            .backend_requests
+                            .push(BackendRequest::PowerKeyReleased(key));
+                    }
+                    return FilterResult::Intercept(None);
                 }
                 // The power keys work on the lock screen too. A key held down
                 // asks once: its repeats arrive while it is still suppressed.

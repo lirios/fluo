@@ -142,9 +142,13 @@ surfaces get every key:
 | `KEY_SLEEP` | Suspend | Suspends |
 | `KEY_SUSPEND` | Hibernate | Hibernates |
 
-Only the press asks, and a press of a key already held is ignored. The release
-never reaches a client. The backend asks logind from a thread of its own, so
-that D-Bus never blocks rendering or input, without letting polkit prompt.
+A press of a key already held is ignored, and the release never reaches a
+client. The press asks the backend, which acts on it, except for the power
+button when holding it down does something else: the backend then waits for the
+release, or a timer of 5 seconds, whichever comes first, using the release
+that the compositor also passes on. The backend asks logind from a thread of
+its own, so that D-Bus never blocks rendering or input, without letting polkit
+prompt.
 
 **Lid.** libinput reports the lid as a switch, and also when it is already
 closed at startup, right after it adds the device: that one only turns the

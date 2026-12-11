@@ -8,6 +8,7 @@ use std::{
     fs,
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use fluo_logind::power::Action;
@@ -24,6 +25,9 @@ const SCHEMA: &str = "io.liri.fluo.power";
 
 /// Where the kernel lists the power supplies
 pub(crate) const POWER_SUPPLY: &str = "/sys/class/power_supply";
+
+/// How long the power button is held down to be a long press, as in logind
+pub(crate) const LONG_PRESS: Duration = Duration::from_secs(5);
 
 /// What pressing the power button does
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +53,36 @@ impl PowerButton {
     }
 }
 
+/// What holding the power button down does
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LongPress {
+    Nothing,
+    Suspend,
+    Hibernate,
+    PowerOff,
+}
+
+impl LongPress {
+    fn parse(nick: &str) -> Option<LongPress> {
+        Some(match nick {
+            "nothing" => LongPress::Nothing,
+            "suspend" => LongPress::Suspend,
+            "hibernate" => LongPress::Hibernate,
+            "power-off" => LongPress::PowerOff,
+            _ => return None,
+        })
+    }
+
+    fn request(self) -> Option<Request> {
+        match self {
+            LongPress::Nothing => None,
+            LongPress::Suspend => Some(Request::Power(Action::Suspend)),
+            LongPress::Hibernate => Some(Request::Power(Action::Hibernate)),
+            LongPress::PowerOff => Some(Request::Power(Action::PowerOff)),
+        }
+    }
+}
+
 /// What closing the lid does
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LidClose {
@@ -71,10 +105,25 @@ impl LidClose {
     }
 }
 
+/// What pressing the power button asks, which depends on whether holding it
+/// down does something else
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PowerPress {
+    /// Act now, if there is anything to do
+    Now(Option<Request>),
+    /// Do `long` if the button is still down after [`LONG_PRESS`], and
+    /// `short` if it is released before
+    Wait {
+        short: Option<Request>,
+        long: Request,
+    },
+}
+
 /// What the keys and the lid do. The default is the one of the schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Policy {
     power_button: PowerButton,
+    power_long_press: LongPress,
     lid_close: LidClose,
     lid_close_on_ac: LidClose,
 }
@@ -83,6 +132,7 @@ impl Default for Policy {
     fn default() -> Policy {
         Policy {
             power_button: PowerButton::Interactive,
+            power_long_press: LongPress::Nothing,
             lid_close: LidClose::Suspend,
             lid_close_on_ac: LidClose::Suspend,
         }
@@ -109,6 +159,8 @@ impl Policy {
         Policy {
             power_button: nick(engine, "power-button-action", PowerButton::parse)
                 .unwrap_or(default.power_button),
+            power_long_press: nick(engine, "power-button-long-press-action", LongPress::parse)
+                .unwrap_or(default.power_long_press),
             lid_close: nick(engine, "lid-close-action", LidClose::parse)
                 .unwrap_or(default.lid_close),
             lid_close_on_ac: nick(engine, "lid-close-action-on-ac", LidClose::parse)
@@ -130,6 +182,16 @@ impl Policy {
                 PowerButton::PowerOff => Some(Request::Power(Action::PowerOff)),
                 PowerButton::Nothing => None,
             },
+        }
+    }
+
+    /// What pressing the power button does. Like logind, it waits to see how
+    /// long the button is held only when holding it does something else.
+    pub(crate) fn power_pressed(&self) -> PowerPress {
+        let short = self.key(PowerKey::Power);
+        match self.power_long_press.request() {
+            Some(long) if Some(long) != short => PowerPress::Wait { short, long },
+            _ => PowerPress::Now(short),
         }
     }
 
@@ -243,12 +305,14 @@ mod tests {
     fn settings_become_the_policy() {
         let (engine, _backend) = engine();
         set(&engine, "power-button-action", "power-off");
+        set(&engine, "power-button-long-press-action", "hibernate");
         set(&engine, "lid-close-action", "hibernate");
         set(&engine, "lid-close-action-on-ac", "lock");
         assert_eq!(
             Policy::read(&engine),
             Policy {
                 power_button: PowerButton::PowerOff,
+                power_long_press: LongPress::Hibernate,
                 lid_close: LidClose::Hibernate,
                 lid_close_on_ac: LidClose::Lock,
             }
@@ -261,6 +325,9 @@ mod tests {
         let choices = |key: &str| engine.key(key).unwrap().choices.clone().unwrap();
         for nick in choices("power-button-action") {
             assert!(PowerButton::parse(&nick).is_some(), "{nick}");
+        }
+        for nick in choices("power-button-long-press-action") {
+            assert!(LongPress::parse(&nick).is_some(), "{nick}");
         }
         for nick in choices("lid-close-action") {
             assert!(LidClose::parse(&nick).is_some(), "{nick}");
@@ -304,11 +371,51 @@ mod tests {
     }
 
     #[test]
+    fn the_power_button_acts_at_once_unless_holding_it_does_something_else() {
+        let with = |power_button, power_long_press| Policy {
+            power_button,
+            power_long_press,
+            ..Policy::default()
+        };
+        // The default, which suspends until the shell can be asked
+        assert_eq!(Policy::default().power_pressed(), PowerPress::Now(SUSPEND));
+        assert_eq!(
+            with(PowerButton::Suspend, LongPress::PowerOff).power_pressed(),
+            PowerPress::Wait {
+                short: SUSPEND,
+                long: Request::Power(Action::PowerOff),
+            }
+        );
+        // A button that does nothing can still do something held down
+        assert_eq!(
+            with(PowerButton::Nothing, LongPress::Hibernate).power_pressed(),
+            PowerPress::Wait {
+                short: None,
+                long: Request::Power(Action::Hibernate),
+            }
+        );
+        // The same thing either way is no reason to wait
+        assert_eq!(
+            with(PowerButton::Hibernate, LongPress::Hibernate).power_pressed(),
+            PowerPress::Now(HIBERNATE)
+        );
+        // Interactive suspends for now, so holding it down to suspend is the same
+        assert_eq!(
+            with(PowerButton::Interactive, LongPress::Suspend).power_pressed(),
+            PowerPress::Now(SUSPEND)
+        );
+        assert_eq!(
+            with(PowerButton::PowerOff, LongPress::Nothing).power_pressed(),
+            PowerPress::Now(Some(Request::Power(Action::PowerOff)))
+        );
+    }
+
+    #[test]
     fn the_lid_follows_its_setting_on_battery_and_on_the_mains() {
         let policy = Policy {
-            power_button: PowerButton::Interactive,
             lid_close: LidClose::Hibernate,
             lid_close_on_ac: LidClose::Lock,
+            ..Policy::default()
         };
         assert_eq!(policy.lid_closed(false, false, false), HIBERNATE);
         assert_eq!(

@@ -33,6 +33,8 @@ pub(crate) enum BackendRequest {
     Brightness(fluo_backlight::Step),
     /// A key logind would have acted on, if the compositor did not hold it
     PowerKey(PowerKey),
+    /// A key that asked for `PowerKey` was released
+    PowerKeyReleased(PowerKey),
     /// The lid was closed or opened, or already was closed at startup. Only
     /// the backend knows whether another screen is on.
     Lid {
