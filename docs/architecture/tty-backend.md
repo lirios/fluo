@@ -1,0 +1,168 @@
+<!--
+SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+SPDX-License-Identifier: CC0-1.0
+-->
+
+# The tty backend
+
+The tty backend (`bin/compositor/src/backend/tty.rs`) runs `fluo-compositor`
+on a console: from a display manager, or after a console login. It drives a
+screen with DRM/KMS, renders with GLES on GBM, and reads input with libinput.
+The other backend, winit, shows Fluo as a window in another desktop.
+
+It is called tty because of where it runs, as in niri. Anvil calls it udev,
+and cosmic-comp calls it kms, but udev, KMS and libinput are only parts of it.
+
+## Choosing a backend
+
+In order:
+
+1. `--backend=tty` or `--backend tty` (`winit` or `tty`). The last one wins.
+2. `FLUO_COMPOSITOR_BACKEND=winit|tty`, when not empty.
+3. winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and not empty, else tty.
+   This is the rule `fluo-session` uses to know it is nested.
+
+An unknown backend or argument is an error. fluo-session passes what follows
+`--` to the compositor, so `fluo-session -- --backend=tty` works.
+
+On a real login, fluo-session starts the compositor without a display, so the
+tty backend is chosen. Nested, it inherits the host's `WAYLAND_DISPLAY`.
+
+## Login session
+
+Fluo controls its login session through logind, without libseat, so it only
+works with systemd-logind. `fluo_logind::controller::Controller`
+(`crates/logind/`) does the D-Bus part with the blocking API. The compositor's
+`backend/tty/session.rs` only gives it to smithay as a `Session`, for libinput.
+
+**Taking control:**
+
+1. The session is the one named by `XDG_SESSION_ID`, or else the one of the
+   process (`GetSessionByPID`). fluo-session sets `XDG_SESSION_ID` for the
+   compositor, even when it had to look for it by process.
+2. It must be on a seat with consoles (`Seat.CanTTY`). Otherwise Fluo says to
+   start from a console login or a display manager, and exits.
+3. `TakeControl(false)`. It fails if another process controls the session.
+4. `SetType("wayland")`, so that a session started from a console login stops
+   being a `tty` session. A failure is only reported.
+
+**Who may hold the GPU.** The GPU has one DRM master at a time, and
+`TakeDevice` fails with `EBUSY` while another program is it. logind takes the
+master from the session that goes to the background, but not from a program
+that is not part of a session it controls. A console that draws with the GPU,
+such as `kmscon`, keeps it on its own console, so Fluo cannot start there:
+Fluo says that another program holds the GPU. Start it on a console that does
+not, such as a getty (`systemctl start getty@tty4`), run `kmscon` with
+`--no-drm`, or start Fluo from a display manager.
+
+Fluo must also be in the foreground when it starts. In the background, logind
+gives it a device without the master, and Fluo asks for the console first.
+
+**Devices.** `TakeDevice(major, minor)` opens a device, from its device file's
+numbers, and `ReleaseDevice` gives it back. The descriptors are close-on-exec,
+so Quickshell and applications don't inherit them. The GPU and every input
+device libinput opens come this way.
+
+**While another session is in front.** logind sends signals, which arrive on two
+threads of `fluo-logind` and reach the event loop through a channel:
+
+| Signal | What Fluo does |
+| --- | --- |
+| `PauseDevice` of the GPU | Pauses DRM, drops the frame in flight and releases the held keys |
+| `PauseDevice` of type `pause` | Also answers `PauseDeviceComplete`, which logind waits for |
+| `Active(false)` (`PropertiesChanged`) | Suspends libinput, and pauses DRM if it is not yet |
+| `ResumeDevice` of the GPU | Activates DRM, resets its buffers and looks at the screens again |
+| `Active(true)` | Resumes libinput, and does the same if DRM is still paused |
+| `PrepareForSleep(true)` | Nothing. The shell locks the screen before sleep, and Fluo holds no sleep inhibitor |
+| `PrepareForSleep(false)` | Resets the screen's state and buffers, and looks at the screens again |
+
+The descriptor that `ResumeDevice` carries shares its file with the one Fluo
+has, so Fluo ignores it.
+
+**Consoles.** Ctrl+Alt+F1 to F12 produce the keysyms `XF86Switch_VT_1` to
+`XF86Switch_VT_12`. They become a `BackendRequest::SwitchVt` that the backend
+does with `Seat.SwitchTo`. Like the brightness keys, they are caught before the
+lock screen and exclusive layer surfaces get every key, so they work while the
+screen is locked, and their release never reaches a client. Nested, the
+requests are dropped, because the host desktop has these keys.
+
+## Devices
+
+- **GPU.** The seat's primary GPU (`udev::primary_gpu`), or else the first one.
+  Fluo drives one GPU, and says so about the others. udev events for the GPU
+  itself matter: `Changed` means a screen was plugged in or out, and `Removed`
+  stops the compositor.
+- **Rendering.** `GlesRenderer` on an EGL display made from the GBM device.
+  `DrmOutputManager` allocates scan-out buffers with GBM, in `XRGB8888` or
+  `ARGB8888`, and uses the cursor plane and direct scan-out when it can.
+- **linux-dmabuf.** Announced with feedback for the GPU's render node, so that
+  Mesa clients know which GPU to use. There is no `wl_drm`, because that needs
+  smithay's `use_system_lib`.
+- **Input.** libinput, assigned to the seat, with devices opened through the
+  session. Mice and touchpads send relative motion, which moves the pointer
+  and stops at the edges of the output. Touchpads get tap to click.
+
+## Screens
+
+Fluo drives **one screen** for now. After every change it picks:
+
+1. a connected built-in panel (eDP, LVDS or DSI), or else
+2. the first connected connector,
+
+which also has a mode and a CRTC. It uses the screen's preferred mode, or else
+the largest and fastest one. When another screen is chosen, Fluo stops driving
+the old one: it unmaps the output, disables the global, and removes it ten
+seconds later, so that clients racing with it don't get a protocol error. Then
+it arranges layers, windows and the lock surface for the new one.
+
+The output is named after the connector (`eDP-1`), with its physical size and
+no make or model, because Fluo reads no EDID. Its scale is 1. The pointer starts
+in the middle of the screen.
+
+## Frames
+
+A screen is `Idle`, `Queued` (waiting for the next vblank), or `QueuedAndDirty`
+(something changed since).
+
+- A redraw request renders right away when `Idle`. Otherwise it marks the
+  frame dirty.
+- A frame is the cursor, then the elements of the output, as with winit. If
+  it shows nothing new, it is not queued.
+- After queuing a frame, frame callbacks are sent. After an empty one, they are
+  sent one refresh later by a timer, so that clients drawing the same thing
+  again don't keep the CPU busy.
+- At the vblank, the frame is submitted. Fluo renders again if it was dirty or
+  a window animation is running, and goes `Idle` otherwise.
+- While paused, nothing is rendered. A lock is confirmed once a frame was
+  shown, or without a screen, because nothing is visible.
+
+**Cursors.** Named cursors are drawn by Fluo, because no host does it. The
+theme comes from `XCURSOR_THEME` (`default`) and `XCURSOR_SIZE` (24). A
+cursor the theme lacks falls back to the default one, and then to a plain
+arrow. Animated cursors show only their first frame. Cursor surfaces from
+clients are drawn with the rest of the output.
+
+## Backlight
+
+The brightness keys (`XF86MonBrightnessUp` and `Down`) step the backlight by 5%
+of its range, and never to 0, which turns some panels off. `fluo-backlight`
+(`crates/backlight/`) picks the device of the screen's connector, or else the
+first by kind (firmware, platform, raw), reads its current value again, and
+writes the new one through logind's `SetBrightness`, with `fluo-logind`. That
+needs no root and no udev rule. Without a backlight, the keys do nothing.
+
+## Current limits
+
+- **One screen and one GPU.** Other screens stay off, and other GPUs unused.
+  Multiple screens come later.
+- **logind only.** There is no seatd.
+- **No power keys or lid switch.** libinput reports them, but the compositor
+  does not handle them yet. logind still acts on them.
+- **No EDID.** Outputs have no make, model or serial number.
+- **No scale, rotation or color management.**
+- **No on-screen display** for brightness. The shell is not told when the
+  compositor changed it.
+- **No GPU hotplug**, such as a dock with a GPU.
+- **Not run on hardware yet.** The pieces are tested without a GPU: backend
+  selection, choosing the screen and mode, decoding logind's signals, the
+  controller against a mock logind, the keys, and pointer motion.

@@ -9,10 +9,9 @@ use smithay::{
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     desktop::layer_map_for_output,
-    input::pointer::{CursorIcon, CursorImageStatus},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{calloop::EventLoop, wayland_server::Display},
-    utils::{IsAlive, Transform},
+    utils::Transform,
 };
 
 use crate::{
@@ -79,6 +78,8 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         }
         WinitEvent::Input(event) => {
             runtime.aurora.process_input(event);
+            // The host desktop keeps its consoles and backlight
+            runtime.aurora.backend_requests.clear();
             runtime.redraw = true;
         }
         WinitEvent::Focus(false) => {
@@ -154,14 +155,7 @@ fn render(
 
 /// Show named cursors with the host's cursor. Cursor surfaces are drawn by Fluo.
 fn update_cursor(backend: &GraphicsBackend, state: &Aurora) {
-    let icon = match (state.pointer.cursor, &state.cursor_status) {
-        (Some(icon), _) => Some(icon),
-        (None, CursorImageStatus::Named(icon)) => Some(*icon),
-        (None, CursorImageStatus::Surface(surface)) if !surface.alive() => {
-            Some(CursorIcon::Default)
-        }
-        (None, CursorImageStatus::Surface(_) | CursorImageStatus::Hidden) => None,
-    };
+    let icon = state.named_cursor();
     let window = backend.window();
     window.set_cursor_visible(icon.is_some());
     if let Some(icon) = icon {

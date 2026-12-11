@@ -10,8 +10,8 @@ Open the repository in VS Code with the **Dev Containers** extension and run
 **Dev Containers: Reopen in Container**. The Fedora Rawhide image provides
 Qt 6.12 or newer, Quickshell, and the Rust and C++ toolchains. VS Code installs
 rust-analyzer, C/C++, CMake Tools, and Qt QML inside the container.
-Outside the container, the compositor also needs the Pango and Cairo
-development packages.
+Outside the container, the compositor also needs the Pango, Cairo, libdrm,
+libinput, GBM and libudev (`systemd-devel`) development packages.
 
 Build Fluo from the integrated terminal:
 
@@ -109,6 +109,21 @@ gives up after 5 restarts within a minute.
 The nested compositor needs a graphical session with EGL support. When running
 from the dev container, it needs access to the host display and working EGL.
 
+### Run on a console
+
+On a console, `fluo-compositor` drives the screen itself, with the tty backend,
+and needs a login session on a seat that has consoles. Log in on a free
+console, with systemd-logind running, and start the session:
+
+```sh
+fluo-session
+```
+
+or select Fluo in a display manager. Ctrl+Alt+F1 to F12 switch consoles.
+`--backend=tty` and `--backend=winit` choose a backend, which is otherwise
+`winit` when `WAYLAND_DISPLAY` or `DISPLAY` is set, and `tty` when not. See
+[the tty backend](docs/architecture/tty-backend.md).
+
 ### Run from a terminal
 
 Start the compositor from the repository root. It starts Quickshell from
@@ -147,11 +162,15 @@ session works, its D-Bus interfaces and its use of systemd and logind.
 portal backend, which D-Bus activation starts, and how to run it from the
 source tree.
 
+[docs/architecture/tty-backend.md](docs/architecture/tty-backend.md) describes
+the compositor's backends, how it takes control of its login session, and how
+it handles screens, frames and console switches.
+
 ## Repository structure
 
 | Directory | Component |
 | --- | --- |
-| `bin/compositor/` | Smithay compositor with a nested winit backend, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
+| `bin/compositor/` | Smithay compositor with a nested winit backend and a tty backend for real logins, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager: starts the compositor and applications, and works with systemd and logind. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |

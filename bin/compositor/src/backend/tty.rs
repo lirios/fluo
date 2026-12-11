@@ -1,0 +1,659 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The backend of a console: Fluo drives one screen with KMS, renders with
+//! GLES on GBM, and reads input with libinput, from devices that logind opens
+//! for its login session. See docs/architecture/tty-backend.md.
+
+mod outputs;
+mod session;
+
+use std::{
+    error::Error,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use fluo_backlight::{SYSFS_BACKLIGHT, devices, preferred};
+use fluo_logind::{
+    brightness::Writer,
+    controller::{Event as Logind, PauseKind, device_numbers},
+};
+use rustix::fs::OFlags;
+use smithay::{
+    backend::{
+        allocator::{
+            Fourcc,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            compositor::FrameFlags,
+            exporter::gbm::GbmFramebufferExporter,
+            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
+        },
+        egl::{EGLContext, EGLDisplay},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::gles::GlesRenderer,
+        session::Session,
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    desktop::layer_map_for_output,
+    output::{Mode, Output, PhysicalProperties, Subpixel},
+    reexports::{
+        calloop::{
+            EventLoop, LoopHandle, RegistrationToken,
+            channel::Event as Channel,
+            timer::{TimeoutAction, Timer},
+        },
+        drm::control::{self, connector, crtc},
+        input::{Device as InputDevice, Libinput},
+        wayland_server::{Display, DisplayHandle, backend::GlobalId},
+    },
+    utils::{DeviceFd, Transform},
+};
+
+use self::{
+    outputs::{ConnectorInfo, choose_connector, choose_mode, scan},
+    session::LogindSession,
+};
+use crate::{
+    cursor::Cursors,
+    input::BackendRequest,
+    ready::Ready,
+    render::OutputElement,
+    runtime::{self, Runtime},
+    shell,
+    state::Aurora,
+};
+
+/// The formats of the buffers the screen shows, in order of preference.
+const SCANOUT_FORMATS: [Fourcc; 2] = [Fourcc::Xrgb8888, Fourcc::Argb8888];
+
+/// How long a screen that went away is still announced, so that clients
+/// racing with it do not get a protocol error.
+const GLOBAL_REMOVAL_DELAY: Duration = Duration::from_secs(10);
+
+type Allocator = GbmAllocator<DrmDeviceFd>;
+type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
+type Outputs = DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>;
+type Scanout = DrmOutput<Allocator, Exporter, (), DrmDeviceFd>;
+
+/// Where the frame of a screen is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// Nothing is waiting for the screen.
+    Idle,
+    /// Queued, and shown at the next vblank.
+    Queued,
+    /// Queued, and something changed since.
+    QueuedAndDirty,
+}
+
+/// The screen Fluo drives.
+struct Driven {
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    mode: control::Mode,
+    output: Output,
+    global: GlobalId,
+    scanout: Scanout,
+    frame: Frame,
+    /// Tells clients to draw again after a frame that showed nothing new.
+    frame_callbacks: Option<RegistrationToken>,
+}
+
+pub(crate) struct Tty {
+    session: LogindSession,
+    libinput: Libinput,
+    node: DrmNode,
+    outputs: Outputs,
+    renderer: GlesRenderer,
+    driven: Option<Driven>,
+    /// Set while another session has the GPU.
+    paused: bool,
+    cursors: Cursors,
+    /// The backlight device of the screen, and the way to set it.
+    backlight: Option<String>,
+    brightness: Option<Writer>,
+    display: DisplayHandle,
+    handle: LoopHandle<'static, Runtime<Tty>>,
+    start: Instant,
+}
+
+pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
+    let event_loop = EventLoop::<Runtime<Tty>>::try_new()?;
+    let handle = event_loop.handle();
+    let display = Display::new()?;
+    let display_handle = display.handle();
+    let mut aurora = Aurora::new(&display_handle)?;
+
+    let (mut session, logind_events) = LogindSession::new()?;
+    let seat = session.seat();
+    let controller = session.controller();
+    println!(
+        "Controlling login session {} on {seat}, console {}",
+        controller.id(),
+        controller.vtnr()
+    );
+    // A session in the background gets a GPU that cannot be used yet
+    if !session.is_active() {
+        return Err(format!(
+            "the login session {} is in the background of {seat}: switch to its console \
+             (tty{}) first",
+            controller.id(),
+            controller.vtnr()
+        )
+        .into());
+    }
+    let mut gpus = all_gpus(&seat)?;
+    let path = primary_gpu(&seat)?
+        .or_else(|| gpus.first().cloned())
+        .ok_or_else(|| format!("{seat} has no GPU"))?;
+    gpus.retain(|other| *other != path);
+    for other in gpus {
+        println!("Leaving {} alone: Fluo drives one GPU", other.display());
+    }
+    let node = DrmNode::from_path(&path)?;
+    let fd = session
+        .open(
+            &path,
+            OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+        )
+        .map_err(|error| {
+            if error.is_busy() {
+                format!(
+                    "could not open {}: another program holds the GPU. A console that draws \
+                     with it, such as kmscon, or a display server keeps it: start Fluo on a \
+                     console that does not, such as a getty, or from a display manager",
+                    path.display()
+                )
+            } else {
+                format!("could not open {}: {error}", path.display())
+            }
+        })?;
+    let fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    let (drm, drm_events) = DrmDevice::new(fd.clone(), true)?;
+    let gbm = GbmDevice::new(fd)?;
+    // SAFETY: the GBM device is the native display, and EGL keeps it alive
+    let egl = unsafe { EGLDisplay::new(gbm.clone())? };
+    let context = EGLContext::new(&egl)?;
+    let renderer_formats = context.dmabuf_render_formats().iter().copied();
+    let outputs = DrmOutputManager::new(
+        drm,
+        GbmAllocator::new(
+            gbm.clone(),
+            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+        ),
+        GbmFramebufferExporter::new(gbm.clone(), Some(node)),
+        Some(gbm),
+        SCANOUT_FORMATS,
+        renderer_formats,
+    );
+    // SAFETY: the context is only used on this thread
+    let renderer = unsafe { GlesRenderer::new(context)? };
+    let render_node = node
+        .node_with_type(NodeType::Render)
+        .and_then(Result::ok)
+        .unwrap_or(node);
+    aurora.create_dmabuf_global(&renderer, Some(render_node));
+
+    let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
+    libinput
+        .udev_assign_seat(&seat)
+        .map_err(|()| format!("libinput could not use {seat}"))?;
+    let brightness = Writer::new(
+        session.controller().connection(),
+        Some(session.controller().path().clone()),
+    )
+    .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
+    .ok();
+
+    let mut tty = Tty {
+        paused: !session.is_active(),
+        session,
+        libinput: libinput.clone(),
+        node,
+        outputs,
+        renderer,
+        driven: None,
+        cursors: Cursors::from_env(),
+        backlight: None,
+        brightness,
+        display: display_handle.clone(),
+        handle: handle.clone(),
+        start: Instant::now(),
+    };
+    tty.update_outputs(&mut aurora);
+    // Start in the middle of the screen
+    if let Some(geometry) = aurora.output_geometry() {
+        aurora.move_pointer(
+            (geometry.loc + geometry.size.downscale(2).to_point()).to_f64(),
+            0,
+        );
+    }
+
+    let socket_name = runtime::register_wayland(&event_loop, &display)?;
+    let runtime = Runtime::new(tty, display, aurora);
+    let signal = event_loop.get_signal();
+
+    handle.insert_source(drm_events, |event, _, runtime| match event {
+        DrmEvent::VBlank(crtc) => vblank(runtime, crtc),
+        DrmEvent::Error(error) => eprintln!("DRM error: {error}"),
+    })?;
+    handle.insert_source(LibinputInputBackend::new(libinput), |event, _, runtime| {
+        input(runtime, event)
+    })?;
+    handle.insert_source(UdevBackend::new(&seat)?, move |event, _, runtime| {
+        udev(runtime, event, &signal)
+    })?;
+    handle.insert_source(logind_events, |event, _, runtime| {
+        if let Channel::Msg(event) = event {
+            logind(runtime, event);
+        }
+    })?;
+
+    println!(
+        "Fluo listening on WAYLAND_DISPLAY={}",
+        socket_name.to_string_lossy()
+    );
+    ready.notify(&socket_name);
+    shell::supervise(
+        &handle,
+        display_handle,
+        socket_name,
+        |runtime: &mut Runtime<Tty>| runtime.aurora.is_locked(),
+    )?;
+    runtime::run(event_loop, runtime, render)
+}
+
+impl Tty {
+    /// Looks at the screens again, and drives another one if the one driven
+    /// went away or a better one came.
+    fn update_outputs(&mut self, aurora: &mut Aurora) {
+        let connectors = match scan(self.outputs.device()) {
+            Ok(connectors) => connectors,
+            Err(error) => {
+                eprintln!("Could not list the screens: {error}");
+                return;
+            }
+        };
+        let chosen = choose_connector(&connectors).map(|index| &connectors[index]);
+        self.choose_backlight(chosen.map(|connector| connector.name.as_str()));
+        let current = self.driven.as_ref().map(|driven| driven.connector);
+        if current == chosen.map(|connector| connector.handle) {
+            return;
+        }
+        if let Some(driven) = self.driven.take() {
+            self.stop_driving(aurora, driven);
+        }
+        match chosen {
+            Some(connector) => match self.drive(aurora, connector) {
+                Ok(driven) => self.driven = Some(driven),
+                Err(error) => eprintln!("Could not drive {}: {error}", connector.name),
+            },
+            None => println!("No screen is plugged in"),
+        }
+        if let Some(driven) = &self.driven {
+            layer_map_for_output(&driven.output).arrange();
+            aurora.rearrange_windows();
+            aurora.configure_lock_surface();
+        }
+    }
+
+    fn drive(
+        &mut self,
+        aurora: &mut Aurora,
+        connector: &ConnectorInfo,
+    ) -> Result<Driven, Box<dyn Error>> {
+        let mode = choose_mode(&connector.modes).ok_or("it has no modes")?;
+        let crtc = *connector.crtcs.first().ok_or("no CRTC can drive it")?;
+        let (width, height) = connector.size_mm;
+        let output = Output::new(
+            connector.name.clone(),
+            PhysicalProperties {
+                size: (width as i32, height as i32).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Unknown".into(),
+                model: "Unknown".into(),
+            },
+        );
+        let shown = Mode::from(mode);
+        output.change_current_state(
+            Some(shown),
+            Some(Transform::Normal),
+            None,
+            Some((0, 0).into()),
+        );
+        output.set_preferred(shown);
+        let scanout = self.outputs.initialize_output::<_, OutputElement>(
+            crtc,
+            mode,
+            &[connector.handle],
+            &output,
+            None,
+            &mut self.renderer,
+            &DrmOutputRenderElements::default(),
+        )?;
+        let global = output.create_global::<Aurora>(&self.display);
+        aurora.space.map_output(&output, (0, 0));
+        println!(
+            "Driving {} at {}x{}@{}",
+            connector.name,
+            shown.size.w,
+            shown.size.h,
+            mode.vrefresh()
+        );
+        Ok(Driven {
+            connector: connector.handle,
+            crtc,
+            mode,
+            output,
+            global,
+            scanout,
+            frame: Frame::Idle,
+            frame_callbacks: None,
+        })
+    }
+
+    fn stop_driving(&mut self, aurora: &mut Aurora, driven: Driven) {
+        println!("Not driving {} anymore", driven.output.name());
+        aurora.space.unmap_output(&driven.output);
+        if let Some(token) = driven.frame_callbacks {
+            self.handle.remove(token);
+        }
+        let display = self.display.clone();
+        display.disable_global::<Aurora>(driven.global.clone());
+        let global = driven.global;
+        let removal = Timer::from_duration(GLOBAL_REMOVAL_DELAY);
+        let result = self.handle.insert_source(removal, move |_, _, _| {
+            display.remove_global::<Aurora>(global.clone());
+            TimeoutAction::Drop
+        });
+        if let Err(error) = result {
+            eprintln!("Could not remove the screen's global later: {error}");
+        }
+    }
+
+    /// Picks the backlight of the screen being driven.
+    fn choose_backlight(&mut self, connector: Option<&str>) {
+        let devices = devices(Path::new(SYSFS_BACKLIGHT));
+        self.backlight = preferred(&devices, connector).map(|index| devices[index].name.clone());
+    }
+
+    fn fulfil(&mut self, request: BackendRequest) {
+        match request {
+            BackendRequest::SwitchVt(vt) => {
+                if let Err(error) = self.session.change_vt(vt) {
+                    eprintln!("Could not switch to console {vt}: {error}");
+                }
+            }
+            BackendRequest::Brightness(step) => {
+                let (Some(name), Some(writer)) = (&self.backlight, &self.brightness) else {
+                    return;
+                };
+                // Someone else may have changed it since
+                let device = match fluo_backlight::Device::read(Path::new(SYSFS_BACKLIGHT), name) {
+                    Ok(device) => device,
+                    Err(error) => {
+                        eprintln!("Could not read the backlight {name}: {error}");
+                        return;
+                    }
+                };
+                if let Err(error) = writer.set_backlight(name, device.step(step)) {
+                    eprintln!("Could not set the backlight {name}: {error}");
+                }
+            }
+        }
+    }
+
+    /// Whether logind means this device by its numbers.
+    fn is_gpu(&self, major: u32, minor: u32) -> bool {
+        device_numbers(self.node.dev_id()) == (major, minor)
+    }
+
+    /// Another session has the GPU: stop using it.
+    fn pause(&mut self, aurora: &mut Aurora) {
+        if self.paused {
+            return;
+        }
+        self.paused = true;
+        self.outputs.pause();
+        // The key releases go to the other session
+        aurora.release_all_keys(self.start.elapsed().as_millis() as u32);
+        if let Some(driven) = &mut self.driven {
+            driven.frame = Frame::Idle;
+            if let Some(token) = driven.frame_callbacks.take() {
+                self.handle.remove(token);
+            }
+        }
+    }
+
+    /// The GPU is ours again. The screens may have changed meanwhile.
+    fn resume(&mut self, aurora: &mut Aurora) {
+        if !self.paused {
+            return;
+        }
+        if let Err(error) = self.outputs.activate(false) {
+            eprintln!("Could not use the GPU again: {error}");
+            return;
+        }
+        self.paused = false;
+        self.restart_frames();
+        self.update_outputs(aurora);
+    }
+
+    /// After sleep, the screen may have lost what was set on it.
+    fn woke_up(&mut self, aurora: &mut Aurora) {
+        if self.paused {
+            // Resuming does this already
+            return;
+        }
+        if let Some(driven) = &self.driven {
+            driven.scanout.with_compositor(|compositor| {
+                if let Err(error) = compositor.reset_state() {
+                    eprintln!("Could not reset the screen: {error}");
+                }
+            });
+        }
+        self.restart_frames();
+        self.update_outputs(aurora);
+    }
+
+    /// Forget the frame in flight, which no vblank will end.
+    fn restart_frames(&mut self) {
+        if let Some(driven) = &mut self.driven {
+            driven.scanout.reset_buffers();
+            driven.frame = Frame::Idle;
+        }
+    }
+
+    fn render(&mut self, aurora: &mut Aurora) -> Result<(), Box<dyn Error>> {
+        aurora.import_dmabufs(&mut self.renderer);
+        if self.paused {
+            return Ok(());
+        }
+        let Some(driven) = self.driven.as_mut() else {
+            // Nothing of the session can be seen
+            aurora.confirm_lock();
+            return Ok(());
+        };
+        if driven.frame != Frame::Idle {
+            driven.frame = Frame::QueuedAndDirty;
+            return Ok(());
+        }
+
+        let time = self.start.elapsed();
+        aurora.space.refresh();
+        aurora.popups.cleanup();
+        aurora.refresh_pointer_focus(time.as_millis() as u32);
+        let mut elements =
+            aurora.cursor_elements(&mut self.renderer, &driven.output, &mut self.cursors);
+        elements.extend(aurora.output_elements(&mut self.renderer, &driven.output));
+        let result = driven.scanout.render_frame(
+            &mut self.renderer,
+            &elements,
+            aurora.clear_color(),
+            FrameFlags::DEFAULT,
+        )?;
+        if result.is_empty {
+            // Clients drawing the same thing again would only keep the CPU busy
+            if driven.frame_callbacks.is_none() {
+                let refresh =
+                    Duration::from_secs_f64(1.0 / f64::from(driven.mode.vrefresh().max(1)));
+                driven.frame_callbacks = self
+                    .handle
+                    .insert_source(Timer::from_duration(refresh), |_, _, runtime| {
+                        let Runtime {
+                            backend: tty,
+                            aurora,
+                            ..
+                        } = runtime;
+                        if let Some(driven) = tty.driven.as_mut() {
+                            driven.frame_callbacks = None;
+                            aurora.send_frames(&driven.output, tty.start.elapsed());
+                        }
+                        TimeoutAction::Drop
+                    })
+                    .inspect_err(|error| eprintln!("Could not wait for the next frame: {error}"))
+                    .ok();
+            }
+        } else {
+            driven.scanout.queue_frame(())?;
+            driven.frame = Frame::Queued;
+            aurora.send_frames(&driven.output, time);
+        }
+        aurora.confirm_lock();
+        Ok(())
+    }
+}
+
+/// Draws a new frame, or asks the one in flight to be followed by another.
+fn render(runtime: &mut Runtime<Tty>) {
+    let Runtime {
+        backend: tty,
+        aurora,
+        ..
+    } = runtime;
+    if let Err(error) = tty.render(aurora) {
+        eprintln!("Could not render: {error}");
+    }
+}
+
+fn vblank(runtime: &mut Runtime<Tty>, crtc: crtc::Handle) {
+    let again = {
+        let Runtime {
+            backend: tty,
+            aurora,
+            ..
+        } = runtime;
+        let Some(driven) = tty.driven.as_mut().filter(|driven| driven.crtc == crtc) else {
+            return;
+        };
+        if let Err(error) = driven.scanout.frame_submitted() {
+            eprintln!("Could not finish the frame: {error}");
+        }
+        let dirty = driven.frame == Frame::QueuedAndDirty;
+        driven.frame = Frame::Idle;
+        dirty || aurora.is_animating()
+    };
+    if again {
+        render(runtime);
+    }
+}
+
+fn input(runtime: &mut Runtime<Tty>, mut event: InputEvent<LibinputInputBackend>) {
+    if let InputEvent::DeviceAdded { device } = &mut event {
+        set_up(device);
+    }
+    runtime.aurora.process_input(event);
+    for request in std::mem::take(&mut runtime.aurora.backend_requests) {
+        runtime.backend.fulfil(request);
+    }
+    runtime.redraw = true;
+}
+
+/// What Fluo wants from every device that libinput finds.
+fn set_up(device: &mut InputDevice) {
+    // Touchpads, as people expect them to work
+    if device.config_tap_finger_count() > 0 {
+        let _ = device.config_tap_set_enabled(true);
+    }
+}
+
+fn udev(
+    runtime: &mut Runtime<Tty>,
+    event: UdevEvent,
+    signal: &smithay::reexports::calloop::LoopSignal,
+) {
+    let Runtime {
+        backend: tty,
+        aurora,
+        redraw,
+        error,
+        ..
+    } = runtime;
+    match event {
+        UdevEvent::Changed { device_id } if device_id == tty.node.dev_id() => {
+            // Screens plugged in or out
+            if !tty.paused {
+                tty.update_outputs(aurora);
+                *redraw = true;
+            }
+        }
+        UdevEvent::Removed { device_id } if device_id == tty.node.dev_id() => {
+            *error = Some("the GPU was removed".into());
+            signal.stop();
+        }
+        UdevEvent::Added { path, .. } => {
+            println!("Leaving {} alone: Fluo drives one GPU", path.display());
+        }
+        _ => {}
+    }
+}
+
+fn logind(runtime: &mut Runtime<Tty>, event: Logind) {
+    let Runtime {
+        backend: tty,
+        aurora,
+        redraw,
+        ..
+    } = runtime;
+    match event {
+        Logind::PauseDevice { major, minor, kind } => {
+            if tty.is_gpu(major, minor) {
+                tty.pause(aurora);
+            }
+            // logind waits for devices of this kind, or a timeout
+            if kind == PauseKind::Pause
+                && let Err(error) = tty.session.controller().pause_device_complete(major, minor)
+            {
+                eprintln!("Could not tell logind that {major}:{minor} is paused: {error}");
+            }
+        }
+        Logind::ResumeDevice { major, minor } => {
+            if tty.is_gpu(major, minor) {
+                tty.resume(aurora);
+                *redraw = true;
+            }
+        }
+        Logind::Active(false) => {
+            tty.libinput.suspend();
+            tty.pause(aurora);
+        }
+        Logind::Active(true) => {
+            if tty.libinput.resume().is_err() {
+                eprintln!("libinput could not use the input devices again");
+            }
+            tty.resume(aurora);
+            *redraw = true;
+        }
+        // The shell locks the screen before sleep
+        Logind::PrepareForSleep(true) => {}
+        Logind::PrepareForSleep(false) => {
+            tty.woke_up(aurora);
+            *redraw = true;
+        }
+    }
+}

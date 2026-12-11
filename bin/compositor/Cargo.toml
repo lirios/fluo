@@ -9,12 +9,32 @@ license.workspace = true
 
 [dependencies]
 cairo-rs = "0.21"
+fluo-backlight = { path = "../../crates/backlight" }
+fluo-logind = { path = "../../crates/logind" }
 pango = "0.21"
 pangocairo = "0.21"
-smithay = { version = "0.7", default-features = false, features = ["backend_drm", "backend_winit", "desktop", "wayland_frontend"] }
+rustix = { version = "1", features = ["fs"] }
+# The tty backend opens devices through logind, so libseat is left out
+smithay = { version = "0.7", default-features = false, features = [
+    "backend_drm",
+    "backend_egl",
+    "backend_gbm",
+    "backend_libinput",
+    "backend_session",
+    "backend_udev",
+    "backend_winit",
+    "desktop",
+    "renderer_gl",
+    "wayland_frontend",
+] }
+xcursor = "0.3"
+# Version 5 like fluo-logind
+zbus = "5"
 
-# Drive the compositor with a real Wayland client in tests
 [dev-dependencies]
+# Build screen modes without a GPU
+drm-ffi = "0.9"
+# Drive the compositor with a real Wayland client in tests
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

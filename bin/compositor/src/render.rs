@@ -19,14 +19,14 @@ use smithay::{
         gles::GlesRenderer,
     },
     desktop::{layer_map_for_output, utils::send_frames_surface_tree},
-    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
+    input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{IsAlive, Logical, Point, Rectangle, Scale},
     wayland::{compositor::with_states, shell::wlr_layer::Layer},
 };
 
-use crate::{state::Aurora, window::Window};
+use crate::{cursor::Cursors, state::Aurora, window::Window};
 
 render_elements! {
     pub(crate) WindowElement<=GlesRenderer>;
@@ -128,6 +128,54 @@ impl Aurora {
             surfaces.push((icon.clone(), location));
         }
         surfaces
+    }
+
+    /// The named cursor to show, if the cursor is not a client's surface:
+    /// the compositor's own, then the one a client named.
+    pub(crate) fn named_cursor(&self) -> Option<CursorIcon> {
+        match (self.pointer.cursor, &self.cursor_status) {
+            (Some(icon), _) => Some(icon),
+            (None, CursorImageStatus::Named(icon)) => Some(*icon),
+            (None, CursorImageStatus::Surface(surface)) if !surface.alive() => {
+                Some(CursorIcon::Default)
+            }
+            (None, CursorImageStatus::Surface(_) | CursorImageStatus::Hidden) => None,
+        }
+    }
+
+    /// The named cursor, drawn by Fluo. Cursor surfaces are drawn with the
+    /// rest of the output.
+    pub(crate) fn cursor_elements(
+        &self,
+        renderer: &mut GlesRenderer,
+        output: &Output,
+        cursors: &mut Cursors,
+    ) -> Vec<OutputElement> {
+        let Some(icon) = self.named_cursor() else {
+            return Vec::new();
+        };
+        let image = cursors.image(icon);
+        let scale = Scale::from(output.current_scale().fractional_scale());
+        let output_origin = self.output_geometry().unwrap_or_default().loc;
+        let pointer = self.seat.get_pointer().unwrap();
+        let location = (pointer.current_location().to_i32_round() - image.hotspot - output_origin)
+            .to_f64()
+            .to_physical(scale);
+        match MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            location,
+            &image.buffer,
+            None,
+            None,
+            None,
+            Kind::Cursor,
+        ) {
+            Ok(element) => vec![element.into()],
+            Err(error) => {
+                eprintln!("Could not draw the cursor: {error}");
+                Vec::new()
+            }
+        }
     }
 
     pub(crate) fn output_elements(

@@ -24,6 +24,15 @@ use crate::{
     window::{Hit, Window, frame::Part},
 };
 
+/// Something only the backend can do, asked for with a key. The tty
+/// backend does it; nested, the host desktop has these keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackendRequest {
+    /// Switch to a virtual terminal, counted from 1
+    SwitchVt(i32),
+    Brightness(fluo_backlight::Step),
+}
+
 /// What is under a point of the output.
 pub(crate) enum Target {
     /// The lock screen, the only target while the session is locked.

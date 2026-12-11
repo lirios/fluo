@@ -9,6 +9,7 @@ mod session_lock;
 
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 
+use fluo_backlight::Step;
 use smithay::{
     backend::input::{ButtonState, InputEvent, KeyState},
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -26,6 +27,7 @@ use self::{
 };
 use crate::{
     handlers::ClientState,
+    input::BackendRequest,
     state::Aurora,
     window::{
         Layout, Window, animation,
@@ -35,9 +37,14 @@ use crate::{
 
 const LEFT: u32 = 0x110;
 const KEY_TAB: u32 = 15;
+const KEY_CTRL: u32 = 29;
 const KEY_A: u32 = 30;
 const KEY_ALT: u32 = 56;
+const KEY_F1: u32 = 59;
+const KEY_F12: u32 = 88;
 const KEY_LEFT: u32 = 105;
+const KEY_BRIGHTNESSDOWN: u32 = 224;
+const KEY_BRIGHTNESSUP: u32 = 225;
 const KEY_META: u32 = 125;
 
 struct Harness {
@@ -553,6 +560,48 @@ fn alt_tab_switches_windows_without_leaking_the_key() {
     harness.key(KEY_A, KeyState::Released);
     harness.roundtrip();
     assert!(harness.client.recorded.keys.contains(&KEY_A));
+}
+
+/// Press and release Ctrl and Alt with a key, which no client may see.
+fn console_key(harness: &mut Harness, key: u32) {
+    harness.key(KEY_CTRL, KeyState::Pressed);
+    harness.key(KEY_ALT, KeyState::Pressed);
+    harness.key(key, KeyState::Pressed);
+    harness.key(key, KeyState::Released);
+    harness.key(KEY_ALT, KeyState::Released);
+    harness.key(KEY_CTRL, KeyState::Released);
+    harness.roundtrip();
+}
+
+#[test]
+fn console_and_brightness_keys_ask_the_backend_without_leaking() {
+    let mut harness = Harness::new();
+    let (_surface, _window) = harness.open(true);
+
+    console_key(&mut harness, KEY_F1);
+    console_key(&mut harness, KEY_F12);
+    for key in [KEY_BRIGHTNESSUP, KEY_BRIGHTNESSDOWN] {
+        harness.key(key, KeyState::Pressed);
+        harness.key(key, KeyState::Released);
+    }
+    harness.roundtrip();
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [
+            BackendRequest::SwitchVt(1),
+            BackendRequest::SwitchVt(12),
+            BackendRequest::Brightness(Step::Up),
+            BackendRequest::Brightness(Step::Down),
+        ]
+    );
+    for key in [KEY_F1, KEY_F12, KEY_BRIGHTNESSUP, KEY_BRIGHTNESSDOWN] {
+        assert!(!harness.client.recorded.keys.contains(&key), "{key}");
+    }
+
+    // Other keys, with the same modifiers, are clients' business
+    harness.aurora.backend_requests.clear();
+    console_key(&mut harness, KEY_A);
+    assert!(harness.aurora.backend_requests.is_empty());
 }
 
 #[test]

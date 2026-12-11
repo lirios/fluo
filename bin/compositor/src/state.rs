@@ -27,7 +27,7 @@ use smithay::{
 
 use crate::{
     handlers::{SessionLock, WlrForeignToplevelState, lock_manager},
-    input::{PointerState, Switcher},
+    input::{BackendRequest, PointerState, Switcher},
     window::Window,
 };
 
@@ -65,6 +65,8 @@ pub(crate) struct Aurora {
     pub(crate) layer_has_focus: bool,
     /// Set while the session is locked.
     pub(crate) lock: Option<SessionLock>,
+    /// Asked for by keys, for the backend to do after the input event.
+    pub(crate) backend_requests: Vec<BackendRequest>,
 }
 
 impl Aurora {
@@ -104,6 +106,7 @@ impl Aurora {
             touch_slots: HashSet::new(),
             layer_has_focus: false,
             lock: None,
+            backend_requests: Vec::new(),
         })
     }
 }

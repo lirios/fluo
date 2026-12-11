@@ -9,6 +9,9 @@ use smithay::{
     utils::SERIAL_COUNTER,
 };
 
+use fluo_backlight::Step;
+
+use super::BackendRequest;
 use crate::{
     state::Aurora,
     window::{Layout, Window},
@@ -33,6 +36,20 @@ pub(crate) struct Switcher {
     selected: usize,
     /// Windows restored only to preview the selected one.
     previewed: Vec<Window>,
+}
+
+/// Keys for what only the backend can do. Ctrl+Alt+F1 to F12 produce the
+/// keysyms that switch virtual terminals.
+fn backend_request(key: Keysym) -> Option<BackendRequest> {
+    let vt = key.raw().wrapping_sub(Keysym::XF86_Switch_VT_1.raw());
+    if vt < 12 {
+        return Some(BackendRequest::SwitchVt(vt as i32 + 1));
+    }
+    match key {
+        Keysym::XF86_MonBrightnessUp => Some(BackendRequest::Brightness(Step::Up)),
+        Keysym::XF86_MonBrightnessDown => Some(BackendRequest::Brightness(Step::Down)),
+        _ => None,
+    }
 }
 
 // TODO: handle XF86PowerOff, XF86Sleep, XF86Suspend and XF86Hibernate, which
@@ -89,6 +106,12 @@ impl Aurora {
                         true => FilterResult::Intercept(None),
                         false => FilterResult::Forward,
                     };
+                }
+                // Switching away and the backlight work on the lock screen too
+                if let Some(request) = backend_request(handle.modified_sym()) {
+                    aurora.suppressed_keys.insert(code);
+                    aurora.backend_requests.push(request);
+                    return FilterResult::Intercept(None);
                 }
                 // The lock screen and exclusive layer surfaces, such as launchers,
                 // get every key
@@ -235,6 +258,29 @@ mod tests {
             assert_eq!(shortcut(&modifiers(false, false, false), key), None);
         }
         assert_eq!(shortcut(&modifiers(true, false, false), Keysym::q), None);
+    }
+
+    #[test]
+    fn console_and_brightness_keys_go_to_the_backend() {
+        assert_eq!(
+            backend_request(Keysym::XF86_Switch_VT_1),
+            Some(BackendRequest::SwitchVt(1))
+        );
+        assert_eq!(
+            backend_request(Keysym::XF86_Switch_VT_12),
+            Some(BackendRequest::SwitchVt(12))
+        );
+        assert_eq!(
+            backend_request(Keysym::XF86_MonBrightnessUp),
+            Some(BackendRequest::Brightness(Step::Up))
+        );
+        assert_eq!(
+            backend_request(Keysym::XF86_MonBrightnessDown),
+            Some(BackendRequest::Brightness(Step::Down))
+        );
+        for key in [Keysym::F1, Keysym::XF86_Ungrab, Keysym::a] {
+            assert_eq!(backend_request(key), None);
+        }
     }
 
     #[test]

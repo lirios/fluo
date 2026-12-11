@@ -3,6 +3,7 @@
 
 //! The backends Fluo runs on, and how one is chosen.
 
+mod tty;
 mod winit;
 
 use std::{error::Error, ffi::OsString};
@@ -16,10 +17,12 @@ const BACKEND_VAR: &str = "FLUO_COMPOSITOR_BACKEND";
 pub(crate) enum Kind {
     /// A window in another desktop
     Winit,
+    /// A console, with Fluo as its login session's controller
+    Tty,
 }
 
 impl Kind {
-    const ALL: [(Kind, &'static str); 1] = [(Kind::Winit, "winit")];
+    const ALL: [(Kind, &'static str); 2] = [(Kind::Winit, "winit"), (Kind::Tty, "tty")];
 
     fn parse(name: &str) -> Result<Kind, String> {
         Kind::ALL
@@ -37,7 +40,8 @@ impl Kind {
 }
 
 /// Chooses the backend from the arguments (without the program name), then
-/// from `FLUO_COMPOSITOR_BACKEND`, then from what Fluo runs in.
+/// from `FLUO_COMPOSITOR_BACKEND`, then from what Fluo runs in: a window in
+/// another desktop when it has a display, else a console.
 pub(crate) fn select(
     args: impl IntoIterator<Item = OsString>,
     var: impl Fn(&str) -> Option<OsString>,
@@ -66,12 +70,16 @@ pub(crate) fn select(
         return Kind::parse(&name.to_string_lossy())
             .map_err(|error| format!("{BACKEND_VAR}: {error}"));
     }
-    Ok(Kind::Winit)
+    let nested = ["WAYLAND_DISPLAY", "DISPLAY"]
+        .into_iter()
+        .any(|name| var(name).is_some_and(|value| !value.is_empty()));
+    Ok(if nested { Kind::Winit } else { Kind::Tty })
 }
 
 pub(crate) fn run(kind: Kind, ready: Ready) -> Result<(), Box<dyn Error>> {
     match kind {
         Kind::Winit => winit::run(ready),
+        Kind::Tty => tty::run(ready),
     }
 }
 
@@ -83,37 +91,61 @@ mod tests {
         args.iter().map(OsString::from).collect()
     }
 
-    fn env(value: Option<&str>) -> impl Fn(&str) -> Option<OsString> {
-        let value = value.map(OsString::from);
+    /// Variables as a lookup, for the ones given and nothing else
+    fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
         move |name| {
-            assert_eq!(name, BACKEND_VAR);
-            value.clone()
+            vars.iter()
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| OsString::from(value))
         }
     }
 
     #[test]
     fn the_argument_wins_over_the_environment() {
-        for given in [&["--backend=winit"][..], &["--backend", "winit"]] {
-            assert_eq!(select(args(given), env(Some("other"))), Ok(Kind::Winit));
+        let vars = [(BACKEND_VAR, "winit")];
+        for given in [&["--backend=tty"][..], &["--backend", "tty"]] {
+            assert_eq!(select(args(given), env(&vars)), Ok(Kind::Tty));
         }
+        let vars = [(BACKEND_VAR, "tty"), ("WAYLAND_DISPLAY", "wayland-0")];
+        assert_eq!(
+            select(args(&["--backend=winit"]), env(&vars)),
+            Ok(Kind::Winit)
+        );
+        // The last one wins
+        assert_eq!(
+            select(args(&["--backend=winit", "--backend=tty"]), env(&[])),
+            Ok(Kind::Tty)
+        );
     }
 
     #[test]
     fn the_environment_wins_over_detection() {
-        assert_eq!(select(args(&[]), env(Some("winit"))), Ok(Kind::Winit));
+        let vars = [(BACKEND_VAR, "tty"), ("WAYLAND_DISPLAY", "wayland-0")];
+        assert_eq!(select(args(&[]), env(&vars)), Ok(Kind::Tty));
+        let vars = [(BACKEND_VAR, "winit")];
+        assert_eq!(select(args(&[]), env(&vars)), Ok(Kind::Winit));
         // Empty is unset
-        assert_eq!(select(args(&[]), env(Some(""))), Ok(Kind::Winit));
-        assert_eq!(select(args(&[]), env(None)), Ok(Kind::Winit));
+        let vars = [(BACKEND_VAR, ""), ("DISPLAY", ":0")];
+        assert_eq!(select(args(&[]), env(&vars)), Ok(Kind::Winit));
+    }
+
+    #[test]
+    fn a_display_means_a_window_and_none_a_console() {
+        assert_eq!(select(args(&[]), env(&[])), Ok(Kind::Tty));
+        for var in ["WAYLAND_DISPLAY", "DISPLAY"] {
+            assert_eq!(select(args(&[]), env(&[(var, "x")])), Ok(Kind::Winit));
+            assert_eq!(select(args(&[]), env(&[(var, "")])), Ok(Kind::Tty));
+        }
     }
 
     #[test]
     fn unknown_names_and_arguments_are_errors() {
-        let error = select(args(&["--backend=x11"]), env(None)).unwrap_err();
-        assert!(error.contains("x11") && error.contains("winit"), "{error}");
-        let error = select(args(&[]), env(Some("x11"))).unwrap_err();
+        let error = select(args(&["--backend=x11"]), env(&[])).unwrap_err();
+        assert!(error.contains("x11") && error.contains("tty"), "{error}");
+        let error = select(args(&[]), env(&[(BACKEND_VAR, "x11")])).unwrap_err();
         assert!(error.starts_with(BACKEND_VAR), "{error}");
-        assert!(select(args(&["--backend"]), env(None)).is_err());
-        assert!(select(args(&["--backends=winit"]), env(None)).is_err());
-        assert!(select(args(&["--verbose"]), env(None)).is_err());
+        assert!(select(args(&["--backend"]), env(&[])).is_err());
+        assert!(select(args(&["--backends=winit"]), env(&[])).is_err());
+        assert!(select(args(&["--verbose"]), env(&[])).is_err());
     }
 }

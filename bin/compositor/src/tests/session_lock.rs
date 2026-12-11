@@ -51,6 +51,28 @@ fn the_lock_is_confirmed_only_after_a_frame() {
 }
 
 #[test]
+fn console_and_brightness_keys_work_on_the_lock_screen() {
+    let mut harness = Harness::shell();
+    let (_lock, _surface, _role) = lock(&mut harness);
+    assert!(harness.aurora.is_locked());
+
+    console_key(&mut harness, KEY_F1);
+    harness.key(KEY_BRIGHTNESSUP, KeyState::Pressed);
+    harness.key(KEY_BRIGHTNESSUP, KeyState::Released);
+    harness.roundtrip();
+    assert_eq!(
+        harness.aurora.backend_requests,
+        [
+            BackendRequest::SwitchVt(1),
+            BackendRequest::Brightness(Step::Up),
+        ]
+    );
+    // The lock screen never saw them
+    assert!(!harness.client.recorded.keys.contains(&KEY_F1));
+    assert!(!harness.client.recorded.keys.contains(&KEY_BRIGHTNESSUP));
+}
+
+#[test]
 fn a_locked_session_takes_no_input() {
     let mut harness = Harness::shell();
     let (_first_surface, first) = harness.open(true);
