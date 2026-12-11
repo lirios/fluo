@@ -100,10 +100,12 @@ Changes that need authorization also need a polkit agent in the session.
 and the languages used on the system are read on demand, with
 `UserAccount.loadExpirationPolicy()` and `Accounts.loadUsersLanguages()`.
 
-`Fluo.Services.Brightness` and `Fluo.Services.Computer` are written in Rust.
-They provide the backlight devices and their brightness, and what the device
-can do and its power supply. See [brightness](docs/architecture/brightness.md)
-and [computer](docs/architecture/computer.md).
+`Fluo.Services.Brightness`, `Fluo.Services.Computer` and `Fluo.Session` are
+written in Rust. They provide the backlight devices and their brightness, what
+the device can do and its power supply, and the shell's side of the session.
+See [brightness](docs/architecture/brightness.md),
+[computer](docs/architecture/computer.md) and
+[the session](docs/architecture/session.md#fluosession).
 
 ### Try the nested desktop
 
@@ -181,10 +183,11 @@ it handles screens, frames and console switches.
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
+| `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |
 | `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `shell/` | Quickshell QML shell. |
-| `imports/` | QML modules, in C++ such as `Fluo.Services.AccountsService`, and in Rust such as `Fluo.Services.Computer`. |
+| `imports/` | QML modules, in C++ such as `Fluo.Services.AccountsService`, and in Rust such as `Fluo.Session`. |
 | `tests/` | Tests for the QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |

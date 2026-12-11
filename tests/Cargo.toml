@@ -26,6 +26,11 @@ name = "computer"
 path = "computer.rs"
 harness = false
 
+[[test]]
+name = "session"
+path = "session.rs"
+harness = false
+
 [dependencies]
 cxx = "1"
 cxx-qt = "0.10"

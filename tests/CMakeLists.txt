@@ -4,7 +4,6 @@
 find_program(DBUS_RUN_SESSION_EXECUTABLE NAMES dbus-run-session REQUIRED)
 
 add_subdirectory(services)
-add_subdirectory(session)
 
 # The tests written in Rust: Cargo builds and runs them against the modules built
 # here, so the project is built first
@@ -26,3 +25,4 @@ endfunction()
 
 fluo_add_qml_test(brightness)
 fluo_add_qml_test(computer)
+fluo_add_qml_test(session)

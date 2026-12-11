@@ -369,7 +369,12 @@ These are the inhibitors and who holds them:
 
 ### `Fluo.Session`
 
-The `Fluo.Session` QML module (`imports/session/`) is the shell's side. Its
+The `Fluo.Session` QML module (`imports/session/`) is the shell's side. It is
+written in Rust like [Computer](computer.md), and only turns events into
+properties. `fluo-session-client` (`crates/session-client/`) calls the session
+and the launcher on the session bus, from a thread of its own, and
+`fluo_logind::ScreenLock` follows the login session: the `Lock` and `Unlock`
+signals, the locked hint, and the sleep delay with its 2 second limit. Its
 `Session` singleton provides:
 
 | Member | Description |
@@ -383,6 +388,9 @@ The `Fluo.Session` QML module (`imports/session/`) is the shell's side. Its
 
 `XDG_SESSION_ID` is removed when nested, so a nested shell never touches the
 host's login session.
+
+`tests/session.rs` tests what QML sees of the module, against mock
+`fluo-session` and logind.
 
 The shell uses it like this:
 

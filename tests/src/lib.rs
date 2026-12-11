@@ -5,6 +5,7 @@
 
 use std::{
     path::Path,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicPtr, Ordering},
@@ -70,7 +71,7 @@ pub struct Qml {
     root: *mut ffi::RootObject,
     // Dropped in this order: the engine, which owns the root, before the application
     _engine: UniquePtr<QQmlApplicationEngine>,
-    app: UniquePtr<QCoreApplication>,
+    app: Rc<UniquePtr<QCoreApplication>>,
 }
 
 impl Qml {
@@ -81,8 +82,31 @@ impl Qml {
     ///
     /// If the document cannot be loaded, which Qt explains on standard error.
     pub fn load(import_path: &Path, module: &str, members: &str) -> Qml {
+        Qml::load_in(
+            Rc::new(QCoreApplication::new()),
+            import_path,
+            module,
+            members,
+        )
+    }
+
+    /// Loads one more document, as [`Qml::load`] does, with an engine and so
+    /// singletons of its own.
+    ///
+    /// # Panics
+    ///
+    /// As [`Qml::load`].
+    pub fn load_another(&self, import_path: &Path, module: &str, members: &str) -> Qml {
+        Qml::load_in(Rc::clone(&self.app), import_path, module, members)
+    }
+
+    fn load_in(
+        app: Rc<UniquePtr<QCoreApplication>>,
+        import_path: &Path,
+        module: &str,
+        members: &str,
+    ) -> Qml {
         let source = format!("import QtQml\nimport {module}\n\nQtObject {{{ROOT}{members}}}\n");
-        let app = QCoreApplication::new();
         let mut engine = QQmlApplicationEngine::new();
         engine
             .pin_mut()
@@ -138,6 +162,15 @@ impl Qml {
             std::pin::Pin::new_unchecked(&mut *self.root).set_property(c"script".as_ptr(), &value)
         };
         assert!(set, "the root object has a script");
+    }
+
+    /// Runs the event loop for a while, to see that nothing happens
+    pub fn run_for(&mut self, duration: Duration) {
+        let end = Instant::now() + duration;
+        while Instant::now() < end {
+            self.app.process_events();
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Runs the event loop until `condition` holds, or the time is up

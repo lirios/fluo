@@ -21,6 +21,11 @@ fluo_add_rust_qml_module(fluocomputerserviceplugin
     ARCHIVE_DIR "${cargo_bin_dir}"
     EXPORT_DIR "${cargo_target_dir}/cxxqt"
 )
+fluo_add_rust_qml_module(fluosessionplugin
+    URI Fluo.Session
+    ARCHIVE_DIR "${cargo_bin_dir}"
+    EXPORT_DIR "${cargo_target_dir}/cxxqt"
+)
 get_property(fluo_rust_qml_files GLOBAL PROPERTY FLUO_RUST_QML_FILES)
 
 # The superbuild points Cargo at its own checkouts of Liri crates, which
