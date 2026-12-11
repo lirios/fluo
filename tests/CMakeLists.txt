@@ -4,3 +4,4 @@
 find_program(DBUS_RUN_SESSION_EXECUTABLE NAMES dbus-run-session REQUIRED)
 
 add_subdirectory(services)
+add_subdirectory(session)
