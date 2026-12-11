@@ -129,15 +129,19 @@ env -u WAYLAND_SOCKET WAYLAND_DISPLAY=wayland-1 foot
 Run `quickshell -p ./shell` to try the shell directly in an existing Wayland
 session with layer-shell support.
 
-To run the compositor on its own D-Bus session bus, so apps launched from the
-Shelf are not activated in the host desktop, start it through the session
-manager. It wraps itself in `dbus-run-session` and runs `fluo-compositor` from
-the same directory, or `$FLUO_COMPOSITOR`:
+To run a whole session, start it through the session manager. Inside another
+desktop it runs on a D-Bus session bus of its own, so apps are not activated
+on the host desktop. It runs `fluo-compositor` from the same directory, or
+`$FLUO_COMPOSITOR`, then the XDG autostart entries meant for Fluo. Log out
+from Quick Settings or with `fluo-session --logout`:
 
 ```sh
 cargo build -p fluo-compositor
 cargo run -p fluo-session
 ```
+
+[docs/architecture/session.md](docs/architecture/session.md) describes how the
+session works, its D-Bus interfaces and its use of systemd and logind.
 
 The portal backend currently provides a starter entry point:
 
@@ -150,7 +154,7 @@ cargo run -p xdg-desktop-portal-fluo
 | Directory | Component |
 | --- | --- |
 | `bin/compositor/` | Smithay compositor with a nested winit backend, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
-| `bin/session/` | Rust session manager. |
+| `bin/session/` | Rust session manager: starts the compositor and applications, and works with systemd and logind. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
@@ -159,6 +163,7 @@ cargo run -p xdg-desktop-portal-fluo
 | `tests/` | Tests for the C++ QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |
+| `docs/` | Design documentation, such as [the session](docs/architecture/session.md). |
 
 The root `Cargo.toml` defines the Rust workspace. The root `CMakeLists.txt`
 coordinates building and installing the Rust binaries, shell, and wallpapers.

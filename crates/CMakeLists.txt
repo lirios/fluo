@@ -8,9 +8,17 @@ set(optimized "$<CONFIG:Release,RelWithDebInfo,MinSizeRel>")
 set(cargo_profile "$<IF:${optimized},release,dev>")
 set(cargo_bin_dir "${cargo_target_dir}/$<IF:${optimized},release,debug>")
 
+# The superbuild points Cargo at its own checkouts of Liri crates, which
+# changes Cargo.lock, so only a standalone build can insist on the lock file.
+if(LIRI_SUPERBUILD)
+    set(cargo_locked "")
+else()
+    set(cargo_locked --locked)
+endif()
+
 # Cargo handles incremental builds for the Rust workspace.
 add_custom_target(fluo-rust ALL
-    COMMAND "${CARGO_EXECUTABLE}" build --locked --workspace
+    COMMAND "${CARGO_EXECUTABLE}" build ${cargo_locked} --workspace
         --target-dir "${cargo_target_dir}"
         --profile "${cargo_profile}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
