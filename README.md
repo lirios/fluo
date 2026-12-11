@@ -156,6 +156,7 @@ source tree.
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
+| `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `shell/` | Quickshell QML shell. |
 | `imports/` | C++ QML modules, such as `Fluo.Services.AccountsService`. |
 | `tests/` | Tests for the C++ QML modules. |
