@@ -186,7 +186,7 @@ ShelfDelegate {
     ToolTip {
         anchor.item: delegate
         text: delegate.appName
-        active: delegate.hovered && !delegate.toolTipDismissed && !contextMenu.visible
+        active: delegate.hovered && !delegate.toolTipDismissed
     }
 
     ShelfContextMenu {

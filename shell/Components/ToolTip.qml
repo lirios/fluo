@@ -8,6 +8,7 @@ import Fluid as MD
 // Plain tooltip shown in its own popup window, so that it is not clipped by
 // the window of the item it describes. Set anchor.item to the item to describe
 // and active to when the tooltip is wanted, for instance while it is hovered.
+// It is never shown while a popup or context menu grabs the input.
 PopupWindow {
     id: toolTip
 
@@ -22,8 +23,23 @@ PopupWindow {
     // longer active
     property bool shown: false
 
-    onActiveChanged: {
-        if (!active)
+    // A popup grabbing the input keeps the pointer from what is outside of it,
+    // which would still look hovered. Tooltips within the popup, or within a
+    // window anchored to it, are still shown.
+    readonly property bool _wanted: active && (PopupState.current === null || _withinPopup(PopupState.current))
+
+    function _withinPopup(popup) {
+        let window = anchor.item?.QsWindow.window ?? anchor.window;
+        while (window) {
+            if (window === popup)
+                return true;
+            window = window.anchor?.window ?? window.anchor?.item?.QsWindow.window ?? null;
+        }
+        return false;
+    }
+
+    on_WantedChanged: {
+        if (!_wanted)
             shown = false;
     }
 
@@ -45,7 +61,7 @@ PopupWindow {
 
     Timer {
         interval: toolTip.delay
-        running: toolTip.active && toolTip.text !== ""
+        running: toolTip._wanted && toolTip.text !== ""
         onTriggered: toolTip.shown = true
     }
 
