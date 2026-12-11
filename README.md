@@ -152,6 +152,7 @@ cargo run -p xdg-desktop-portal-fluo
 | `bin/compositor/` | Smithay compositor with a nested winit backend, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
+| `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `shell/` | Quickshell QML shell. |
 | `imports/` | C++ QML modules, such as `Fluo.Services.AccountsService`. |
 | `tests/` | Tests for the C++ QML modules. |
