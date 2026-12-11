@@ -3,4 +3,6 @@
 
 //! The freedesktop.org (XDG) specifications that Fluo's programs share.
 
+pub mod base_dirs;
 pub mod desktop_entry;
+pub mod mime_apps;

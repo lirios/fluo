@@ -79,6 +79,11 @@ impl DesktopEntry {
             .unwrap_or_default()
     }
 
+    /// A list from any group, for key files that share the format
+    pub(crate) fn list_in(&self, group: &str, key: &str) -> Vec<String> {
+        self.raw(group, key).map(split_list).unwrap_or_default()
+    }
+
     /// A localized string, following the specification's matching order
     fn localized(&self, group: &str, key: &str, locale: Option<&str>) -> Option<String> {
         let keys = locale.map(locale_keys).unwrap_or_default();
