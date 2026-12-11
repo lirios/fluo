@@ -25,3 +25,4 @@ function(fluo_add_qml_test name)
 endfunction()
 
 fluo_add_qml_test(brightness)
+fluo_add_qml_test(computer)

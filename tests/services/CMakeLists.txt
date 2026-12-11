@@ -13,13 +13,3 @@ add_dependencies(tst_accounts fluoaccountsserviceplugin)
 add_test(NAME accounts COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- sh -c
     "DBUS_SYSTEM_BUS_ADDRESS=\"$DBUS_SESSION_BUS_ADDRESS\" exec \"$0\""
     "$<TARGET_FILE:tst_accounts>")
-
-qt_add_executable(tst_computer tst_computer.cpp)
-set_target_properties(tst_computer PROPERTIES AUTOMOC ON)
-target_compile_definitions(tst_computer PRIVATE FLUO_QML_DIR="${PROJECT_BINARY_DIR}/qml")
-target_link_libraries(tst_computer PRIVATE Qt6::Core Qt6::DBus Qt6::Qml Qt6::Test)
-add_dependencies(tst_computer fluocomputerserviceplugin)
-
-add_test(NAME computer COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- sh -c
-    "DBUS_SYSTEM_BUS_ADDRESS=\"$DBUS_SESSION_BUS_ADDRESS\" exec \"$0\""
-    "$<TARGET_FILE:tst_computer>")

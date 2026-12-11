@@ -24,22 +24,3 @@ liri_add_qml_module(fluoaccountsserviceplugin
 
 # The generated type registration includes headers by file name
 target_include_directories(fluoaccountsserviceplugin PRIVATE accounts)
-
-#
-# Fluo.Services.Computer
-#
-
-liri_add_qml_module(fluocomputerserviceplugin
-    URI Fluo.Services.Computer
-    SOURCES
-        computer/computer.cpp computer/computer.h
-        computer/login1backend.cpp computer/login1backend.h
-        computer/powertypes.h
-        computer/upowerbackend.cpp computer/upowerbackend.h
-    LIBRARIES
-        Qt6::Core
-        Qt6::DBus
-        Qt6::Qml
-)
-
-target_include_directories(fluocomputerserviceplugin PRIVATE computer)

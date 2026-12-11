@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-computer-qml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# A static library that CMake links into the QML plugin, named after it: see
+# the Brightness module
+[lib]
+name = "Fluo_Services_Computer"
+crate-type = ["staticlib"]
+# Its logic is tested in fluo-power; a test harness would need all of Qt
+test = false
+doctest = false
+
+[dependencies]
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = "0.10"
+fluo-power = { path = "../../crates/power" }
+
+[build-dependencies]
+cxx-qt-build = "0.10"

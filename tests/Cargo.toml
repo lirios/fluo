@@ -21,6 +21,11 @@ name = "brightness"
 path = "brightness.rs"
 harness = false
 
+[[test]]
+name = "computer"
+path = "computer.rs"
+harness = false
+
 [dependencies]
 cxx = "1"
 cxx-qt = "0.10"
@@ -31,5 +36,6 @@ cxx-qt-build = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
 # Version 5 like fluo-logind
 zbus = "5"

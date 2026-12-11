@@ -8,7 +8,8 @@ SPDX-License-Identifier: CC0-1.0
 `Fluo.Services.Brightness` (`imports/brightness/`) gives the shell the
 backlight devices and their brightness. It replaces the C++ module of the same
 name, and is the first QML import written in Rust, with
-[cxx-qt](https://github.com/KDAB/cxx-qt).
+[cxx-qt](https://github.com/KDAB/cxx-qt). [Computer](computer.md) follows the
+same design.
 
 ```qml
 import Fluo.Services.Brightness
