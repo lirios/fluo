@@ -153,6 +153,7 @@ cargo run -p xdg-desktop-portal-fluo
 | `bin/session/` | Rust session manager. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
+| `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
 | `shell/` | Quickshell QML shell. |
 | `imports/` | C++ QML modules, such as `Fluo.Services.AccountsService`. |
 | `tests/` | Tests for the C++ QML modules. |
