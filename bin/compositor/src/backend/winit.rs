@@ -16,6 +16,7 @@ use smithay::{
 };
 
 use crate::{
+    ready::Ready,
     runtime::{self, Runtime},
     shell,
     state::Aurora,
@@ -23,7 +24,7 @@ use crate::{
 
 type GraphicsBackend = WinitGraphicsBackend<GlesRenderer>;
 
-pub(crate) fn run() -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::<Runtime<GraphicsBackend>>::try_new()?;
     let display = Display::new()?;
     let display_handle = display.handle();
@@ -97,6 +98,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         "Fluo listening on WAYLAND_DISPLAY={}",
         socket_name.to_string_lossy()
     );
+    ready.notify(&socket_name);
     shell::supervise(
         &handle,
         display_handle,

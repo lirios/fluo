@@ -4,6 +4,7 @@
 mod backend;
 mod handlers;
 mod input;
+mod ready;
 mod render;
 mod runtime;
 mod shell;
@@ -13,5 +14,7 @@ mod tests;
 mod window;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    backend::run()
+    // Before anything can start a child that would inherit the pipe
+    let ready = ready::Ready::from_env();
+    backend::run(ready)
 }

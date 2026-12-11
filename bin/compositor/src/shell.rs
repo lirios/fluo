@@ -95,6 +95,8 @@ impl Shell {
             .env("QT_QPA_PLATFORM", "wayland")
             // Unset the notification socket so that apps launched by the shell don't send notifications to the parent session
             .env_remove("NOTIFY_SOCKET")
+            // The pipe to fluo-session is Fluo's own, and is closed for children
+            .env_remove("FLUO_READY_FD")
             // Read once by the shell when it starts
             .env("FLUO_SESSION_LOCKED", if locked { "1" } else { "0" })
             .stdin(Stdio::null());
