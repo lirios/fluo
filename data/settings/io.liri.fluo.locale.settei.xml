@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <schema id="io.liri.fluo.locale" path="/io/liri/fluo/locale/">
+    <key name="language" type="string">
+      <default/>
+      <summary>Language</summary>
+      <description>
+        The locale used for messages, such as "it_IT.UTF-8".
+        Sets LANG, LANGUAGE and LC_MESSAGES for applications started afterwards.
+        When empty, the system locale is used.
+      </description>
+    </key>
+    <key name="region" type="string">
+      <default/>
+      <summary>Formats</summary>
+      <description>
+        The locale used for dates, times, numbers, currency and measurements.
+        Sets the other LC_ variables for applications started afterwards.
+        When empty, the system locale is used.
+      </description>
+    </key>
+  </schema>
+</schemalist>
