@@ -32,11 +32,16 @@ BackgroundView {
     primaryColor: BackgroundSettings.primaryColor
     secondaryColor: BackgroundSettings.secondaryColor
     imageSource: {
-        if (BackgroundSettings.pictureUrl) {
-            return "file://" + Quickshell.shellPath(BackgroundSettings.pictureUrl);
-        } else {
+        const picture = BackgroundSettings.pictureUrl;
+        if (!picture)
             return "file://" + Quickshell.shellPath(darkMode ? "../wallpapers/fluo-dark.png" : "../wallpapers/fluo-light.png");
-        }
+        // A URL, such as the file:// ones the wallpaper portal writes
+        if (/^[a-z][a-z0-9+.-]*:/i.test(picture))
+            return picture;
+        if (picture.startsWith("/"))
+            return "file://" + picture;
+        // Relative to the shell, like the bundled wallpapers
+        return "file://" + Quickshell.shellPath(picture);
     }
     shaderSource: "file://" + Quickshell.shellPath("Shaders/reveal.frag.qsb")
 }
