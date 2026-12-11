@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# Started by fluo-session once the compositor accepts clients
+[Unit]
+Description=Fluo graphical session
+Documentation=https://github.com/lirios/fluo/blob/main/docs/architecture/session.md
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+Wants=xdg-desktop-autostart.target
+Before=xdg-desktop-autostart.target

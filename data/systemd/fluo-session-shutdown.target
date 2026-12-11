@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# Started by fluo-session on logout, to stop the graphical session
+[Unit]
+Description=Shutdown of the Fluo graphical session
+Documentation=https://github.com/lirios/fluo/blob/main/docs/architecture/session.md
+DefaultDependencies=no
+StopWhenUnneeded=true
+Conflicts=graphical-session.target graphical-session-pre.target
+After=graphical-session.target graphical-session-pre.target

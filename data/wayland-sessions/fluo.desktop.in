@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[Desktop Entry]
+Type=Application
+Name=Fluo
+Comment=The Liri desktop environment
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-session
+TryExec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-session
+DesktopNames=Fluo
