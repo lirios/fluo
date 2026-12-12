@@ -27,5 +27,7 @@ ShellRoot {
 
     AccessDialog {}
 
+    AppChooserDialog {}
+
     Lock {}
 }
