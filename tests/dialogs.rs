@@ -6,7 +6,9 @@
 
 mod common;
 
-use fluo_dialogs::{AccessRequest, Choice, DENIED, DialogsProxy, ENDED, GRANTED, PORTAL_NAME};
+use fluo_dialogs::{
+    AccessRequest, AppChooserRequest, Choice, DENIED, DialogsProxy, ENDED, GRANTED, PORTAL_NAME,
+};
 use fluo_qml_tests::Qml;
 use tokio::{runtime::Runtime, task::JoinHandle};
 
@@ -24,6 +26,13 @@ const MEMBERS: &str = r#"
             root.asked = JSON.stringify([appId, title, subtitle, body, denyLabel,
                                          grantLabel, icon, choices]);
             root.ticket = number;
+        }
+        function onAppChooserRequested(number, appId, choices, lastChoice, uri, filename) {
+            root.asked = JSON.stringify([appId, choices, lastChoice, uri, filename]);
+            root.ticket = number;
+        }
+        function onChoicesChanged(number, choices) {
+            root.asked = JSON.stringify(choices);
         }
         function onRequestClosed(number) { root.closed = number; }
     }
@@ -115,6 +124,34 @@ fn main() {
         ("remember".to_owned(), "true".to_owned()),
     ];
     assert_eq!(answer(&mut qml, &runtime, pending), (GRANTED, selected));
+
+    // It passes the applications to QML, and the choice back
+    let previous = qml.eval("ticket");
+    let choose = dialogs.clone();
+    let pending = runtime.spawn(async move {
+        let request = AppChooserRequest {
+            app_id: "org.example.App".into(),
+            choices: vec!["one".into(), "two".into()],
+            last_choice: "two".into(),
+            uri: "https://example.org/".into(),
+            filename: "page.html".into(),
+        };
+        choose.choose_application(10, &request).await
+    });
+    qml.wait_for(&format!("ticket !== {previous}"), "true");
+    assert_eq!(
+        qml.eval("asked"),
+        r#"["org.example.App",["one","two"],"two","https://example.org/","page.html"]"#
+    );
+    runtime
+        .block_on(dialogs.update_choices(10, &["two".into(), "three".into()]))
+        .unwrap();
+    qml.wait_for("asked", r#"["two","three"]"#);
+    qml.eval("dialogs.choose(ticket, 'three')");
+    assert_eq!(
+        answer(&mut qml, &runtime, pending),
+        (GRANTED, "three".to_owned())
+    );
 
     // It denies
     let previous = qml.eval("ticket");

@@ -8,10 +8,10 @@ use std::collections::VecDeque;
 
 use async_channel::{Receiver, Sender};
 
-use crate::{AccessRequest, Answer, ENDED, Event, GRANTED};
+use crate::{Answer, DENIED, ENDED, Event, GRANTED, Request};
 
-/// How many early `Close` calls are remembered
-const CLOSED_LIMIT: usize = 32;
+/// How many calls about requests that have not arrived yet are remembered
+const EARLY_LIMIT: usize = 32;
 
 /// Who asked: the caller's unique name, which a peer-to-peer connection does
 /// not have, and the ID it gave
@@ -21,11 +21,21 @@ pub(crate) struct Caller {
     pub(crate) id: u32,
 }
 
+/// What the user did with the request that is shown
+pub(crate) enum Verdict<'a> {
+    /// Allowed access, with a value for each of its choices, in their order
+    Allow(&'a [String]),
+    /// Picked an application
+    Choose(&'a str),
+    /// Refused, or dismissed the dialog
+    Refuse,
+}
+
 struct Pending {
     /// What the user interface calls it
     ticket: u32,
     caller: Caller,
-    request: AccessRequest,
+    request: Request,
     reply: Sender<Answer>,
 }
 
@@ -34,6 +44,8 @@ pub(crate) struct Queue {
     /// Closed before they arrived: calls are handled concurrently, so `Close`
     /// may get here first
     closed: VecDeque<Caller>,
+    /// New choices for requests that have not arrived, for the same reason
+    updates: VecDeque<(Caller, Vec<String>)>,
     last_ticket: u32,
     sink: Box<dyn Fn(Event) + Send>,
 }
@@ -44,6 +56,7 @@ impl Queue {
         Self {
             pending: VecDeque::new(),
             closed: VecDeque::new(),
+            updates: VecDeque::new(),
             last_ticket: 0,
             sink,
         }
@@ -54,15 +67,30 @@ impl Queue {
     }
 
     /// Where the answer of a new request arrives
-    pub(crate) fn push(&mut self, caller: Caller, mut request: AccessRequest) -> Receiver<Answer> {
+    pub(crate) fn push(&mut self, caller: Caller, request: impl Into<Request>) -> Receiver<Answer> {
+        let mut request = request.into();
         let (reply, answer) = async_channel::bounded(1);
+        let update = self
+            .updates
+            .iter()
+            .position(|(early, _)| *early == caller)
+            .and_then(|index| self.updates.remove(index));
         if let Some(index) = self.closed.iter().position(|closed| *closed == caller) {
             self.closed.remove(index);
             let _ = reply.try_send((ENDED, Vec::new()));
             return answer;
         }
-        for choice in &mut request.choices {
-            choice.selected = choice.pick(None);
+        match &mut request {
+            Request::Access(access) => {
+                for choice in &mut access.choices {
+                    choice.selected = choice.pick(None);
+                }
+            }
+            Request::AppChooser(chooser) => {
+                if let Some((_, choices)) = update {
+                    chooser.choices = choices;
+                }
+            }
         }
         self.last_ticket = self.last_ticket.checked_add(1).unwrap_or(1);
         self.pending.push_back(Pending {
@@ -77,48 +105,72 @@ impl Queue {
         answer
     }
 
-    /// The user answered the request that is shown; anything else is stale.
-    /// `selected` has a value for each of its choices, in their order.
-    pub(crate) fn answer(&mut self, ticket: u32, response: u32, selected: &[String]) {
-        if self.pending.front().is_none_or(|p| p.ticket != ticket) {
+    /// The user answered the request that is shown; anything else is stale, as
+    /// is a verdict that does not fit the request
+    pub(crate) fn answer(&mut self, ticket: u32, verdict: Verdict<'_>) {
+        let Some(pending) = self.pending.front() else {
+            return;
+        };
+        if pending.ticket != ticket {
             return;
         }
-        let Some(pending) = self.pending.pop_front() else {
-            return;
-        };
-        let choices = if response == GRANTED {
-            pending
-                .request
-                .choices
-                .iter()
-                .enumerate()
-                .map(|(index, choice)| {
+        let answer = match (&pending.request, verdict) {
+            (_, Verdict::Refuse) => (DENIED, Vec::new()),
+            (Request::Access(access), Verdict::Allow(selected)) => {
+                let values = access.choices.iter().enumerate().map(|(index, choice)| {
                     let value = selected.get(index).map(String::as_str);
                     (choice.id.clone(), choice.pick(value))
-                })
-                .collect()
-        } else {
-            Vec::new()
+                });
+                (GRANTED, values.collect())
+            }
+            (Request::AppChooser(chooser), Verdict::Choose(app_id)) => {
+                if chooser.choices.iter().any(|choice| choice == app_id) {
+                    (GRANTED, vec![("choice".to_owned(), app_id.to_owned())])
+                } else {
+                    // Taken away while the user picked it: the dialog is gone
+                    // already, so the request cannot wait for another answer
+                    (ENDED, Vec::new())
+                }
+            }
+            _ => return,
         };
-        let _ = pending.reply.try_send((response, choices));
+        if let Some(pending) = self.pending.pop_front() {
+            let _ = pending.reply.try_send(answer);
+        }
         self.show();
+    }
+
+    /// The caller offers other applications
+    pub(crate) fn update(&mut self, caller: &Caller, choices: Vec<String>) {
+        let shown = self.pending.front().map(|p| p.ticket);
+        let Some(pending) = self.pending.iter_mut().find(|p| p.caller == *caller) else {
+            self.updates.retain(|(early, _)| early != caller);
+            remember(&mut self.updates, (caller.clone(), choices));
+            return;
+        };
+        let Request::AppChooser(chooser) = &mut pending.request else {
+            return;
+        };
+        chooser.choices = choices.clone();
+        let ticket = pending.ticket;
+        if shown == Some(ticket) {
+            self.emit(Event::Choices { ticket, choices });
+        }
     }
 
     /// The caller takes back a request
     pub(crate) fn close(&mut self, caller: &Caller) {
         if !self.end(|pending| pending.caller == *caller) {
-            if self.closed.len() == CLOSED_LIMIT {
-                self.closed.pop_front();
-            }
-            self.closed.push_back(caller.clone());
+            remember(&mut self.closed, caller.clone());
         }
     }
 
     /// The connection `name` is not the portal any more
     pub(crate) fn drop_caller(&mut self, name: &str) {
-        self.closed
-            .retain(|caller| caller.name.as_deref() != Some(name));
-        self.end(|pending| pending.caller.name.as_deref() == Some(name));
+        let gone = |caller: &Caller| caller.name.as_deref() == Some(name);
+        self.closed.retain(|caller| !gone(caller));
+        self.updates.retain(|(caller, _)| !gone(caller));
+        self.end(|pending| gone(&pending.caller));
     }
 
     /// Ends every request that `matches`, and says whether there was any
@@ -143,12 +195,21 @@ impl Queue {
 
     fn show(&self) {
         if let Some(pending) = self.pending.front() {
-            self.emit(Event::Access {
-                ticket: pending.ticket,
-                request: pending.request.clone(),
+            let ticket = pending.ticket;
+            self.emit(match pending.request.clone() {
+                Request::Access(request) => Event::Access { ticket, request },
+                Request::AppChooser(request) => Event::AppChooser { ticket, request },
             });
         }
     }
+}
+
+/// Adds to what is remembered, forgetting the oldest when there is too much
+fn remember<T>(remembered: &mut VecDeque<T>, item: T) {
+    if remembered.len() == EARLY_LIMIT {
+        remembered.pop_front();
+    }
+    remembered.push_back(item);
 }
 
 #[cfg(test)]
@@ -156,7 +217,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::{Choice, DENIED};
+    use crate::{AccessRequest, AppChooserRequest, Choice};
 
     fn queue() -> (Queue, mpsc::Receiver<Event>) {
         let (sender, events) = mpsc::channel();
@@ -195,15 +256,15 @@ mod tests {
         assert_eq!(title, "first");
         assert!(events.try_recv().is_err());
 
-        queue.answer(ticket, GRANTED, &[]);
+        queue.answer(ticket, Verdict::Allow(&[]));
         assert_eq!(first.try_recv().unwrap(), (GRANTED, Vec::new()));
         let (next, title) = shown(&events);
         assert_eq!(title, "second");
 
         // A second answer for the first one does nothing to the second
-        queue.answer(ticket, GRANTED, &[]);
+        queue.answer(ticket, Verdict::Allow(&[]));
         assert!(second.try_recv().is_err());
-        queue.answer(next, DENIED, &[]);
+        queue.answer(next, Verdict::Refuse);
         assert_eq!(second.try_recv().unwrap(), (DENIED, Vec::new()));
     }
 
@@ -234,10 +295,10 @@ mod tests {
         let answer = queue.push(caller(1), request("late"));
         assert_eq!(answer.try_recv().unwrap(), (ENDED, Vec::new()));
         assert!(events.try_recv().is_err());
-        for id in 0..2 * CLOSED_LIMIT as u32 {
+        for id in 0..2 * EARLY_LIMIT as u32 {
             queue.close(&caller(id));
         }
-        assert_eq!(queue.closed.len(), CLOSED_LIMIT);
+        assert_eq!(queue.closed.len(), EARLY_LIMIT);
     }
 
     #[test]
@@ -288,11 +349,8 @@ mod tests {
             .collect();
         assert_eq!(selected, ["false", "b", "a", "true"]);
 
-        queue.answer(
-            ticket,
-            GRANTED,
-            &["true".into(), "".into(), "b".into(), "maybe".into()],
-        );
+        let selected = ["true".into(), "".into(), "b".into(), "maybe".into()];
+        queue.answer(ticket, Verdict::Allow(&selected));
         let (response, choices) = answer.try_recv().unwrap();
         assert_eq!(response, GRANTED);
         let expected = [
@@ -305,5 +363,86 @@ mod tests {
             choices,
             expected.map(|(id, value)| (id.to_owned(), value.to_owned()))
         );
+    }
+
+    fn chooser(choices: &[&str]) -> AppChooserRequest {
+        AppChooserRequest {
+            choices: choices.iter().map(|id| id.to_string()).collect(),
+            ..AppChooserRequest::default()
+        }
+    }
+
+    fn chosen(app_id: &str) -> Answer {
+        (GRANTED, vec![("choice".to_owned(), app_id.to_owned())])
+    }
+
+    #[test]
+    fn answers_with_the_application_picked() {
+        let (mut queue, events) = queue();
+        let answer = queue.push(caller(1), chooser(&["one", "two"]));
+        let Event::AppChooser { ticket, .. } = events.try_recv().unwrap() else {
+            panic!("no applications are shown");
+        };
+        // An answer for another kind of request does nothing
+        queue.answer(ticket, Verdict::Allow(&[]));
+        assert!(answer.try_recv().is_err());
+
+        queue.answer(ticket, Verdict::Choose("two"));
+        assert_eq!(answer.try_recv().unwrap(), chosen("two"));
+    }
+
+    #[test]
+    fn never_answers_with_an_application_that_is_not_offered() {
+        let (mut queue, events) = queue();
+        let answer = queue.push(caller(1), chooser(&["one"]));
+        let Event::AppChooser { ticket, .. } = events.try_recv().unwrap() else {
+            panic!("no applications are shown");
+        };
+        queue.answer(ticket, Verdict::Choose("other"));
+        assert_eq!(answer.try_recv().unwrap(), (ENDED, Vec::new()));
+    }
+
+    #[test]
+    fn offers_new_choices() {
+        let (mut queue, events) = queue();
+        let first = queue.push(caller(1), chooser(&["one"]));
+        let second = queue.push(caller(2), chooser(&["one"]));
+        let Event::AppChooser { ticket, .. } = events.try_recv().unwrap() else {
+            panic!("no applications are shown");
+        };
+
+        // The one that waits is told nothing until it is shown
+        queue.update(&caller(2), vec!["three".into()]);
+        assert!(events.try_recv().is_err());
+        queue.update(&caller(1), vec!["two".into()]);
+        assert_eq!(
+            events.try_recv().unwrap(),
+            Event::Choices {
+                ticket,
+                choices: vec!["two".into()]
+            }
+        );
+
+        queue.answer(ticket, Verdict::Choose("two"));
+        assert_eq!(first.try_recv().unwrap(), chosen("two"));
+        let Event::AppChooser { ticket, request } = events.try_recv().unwrap() else {
+            panic!("no applications are shown");
+        };
+        assert_eq!(request.choices, ["three"]);
+        queue.answer(ticket, Verdict::Choose("three"));
+        assert_eq!(second.try_recv().unwrap(), chosen("three"));
+    }
+
+    #[test]
+    fn remembers_choices_that_came_first() {
+        let (mut queue, events) = queue();
+        queue.update(&caller(1), vec!["old".into()]);
+        queue.update(&caller(1), vec!["new".into()]);
+        let _answer = queue.push(caller(1), chooser(&["one"]));
+        let Event::AppChooser { request, .. } = events.try_recv().unwrap() else {
+            panic!("no applications are shown");
+        };
+        assert_eq!(request.choices, ["new"]);
+        assert!(queue.updates.is_empty());
     }
 }

@@ -16,8 +16,8 @@ use futures_util::{StreamExt, stream};
 use zbus::{Connection, connection, fdo, interface, message::Header, names::BusName};
 
 use crate::{
-    AccessRequest, Answer, DENIED, ENDED, GRANTED, NAME, PATH, PORTAL_NAME,
-    queue::{Caller, Queue},
+    AccessRequest, Answer, AppChoice, AppChooserRequest, ENDED, NAME, PATH, PORTAL_NAME,
+    queue::{Caller, Queue, Verdict},
     runs,
 };
 
@@ -27,8 +27,15 @@ pub enum Event {
     /// The service takes requests
     Serving,
     /// Show this, and answer with [`Service::grant`] or [`Service::deny`].
-    /// Only one request is shown at a time.
+    /// Only one request, of either kind, is shown at a time.
     Access { ticket: u32, request: AccessRequest },
+    /// Show this, and answer with [`Service::choose`] or [`Service::deny`]
+    AppChooser {
+        ticket: u32,
+        request: AppChooserRequest,
+    },
+    /// Offer these applications in what `ticket` shows
+    Choices { ticket: u32, choices: Vec<String> },
     /// Take down what `ticket` shows: it needs no answer any more
     Closed { ticket: u32 },
 }
@@ -135,12 +142,17 @@ impl Service {
     /// The user allows the request `ticket`, with a value for each of its
     /// choices, in their order
     pub fn grant(&self, ticket: u32, selected: &[String]) {
-        lock(&self.queue).answer(ticket, GRANTED, selected);
+        lock(&self.queue).answer(ticket, Verdict::Allow(selected));
+    }
+
+    /// The user picks the application `app_id` for the request `ticket`
+    pub fn choose(&self, ticket: u32, app_id: &str) {
+        lock(&self.queue).answer(ticket, Verdict::Choose(app_id));
     }
 
     /// The user refuses the request `ticket`
     pub fn deny(&self, ticket: u32) {
-        lock(&self.queue).answer(ticket, DENIED, &[]);
+        lock(&self.queue).answer(ticket, Verdict::Refuse);
     }
 }
 
@@ -268,6 +280,33 @@ impl Dialogs {
         let caller = self.caller(connection, &header, id).await?;
         let answer = lock(&self.queue).push(caller, request);
         Ok(answer.recv().await.unwrap_or((ENDED, Vec::new())))
+    }
+
+    #[zbus(out_args("response", "choice"))]
+    async fn choose_application(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        id: u32,
+        request: AppChooserRequest,
+    ) -> fdo::Result<AppChoice> {
+        let caller = self.caller(connection, &header, id).await?;
+        let answer = lock(&self.queue).push(caller, request);
+        let (response, mut values) = answer.recv().await.unwrap_or((ENDED, Vec::new()));
+        let choice = values.pop().map(|(_, app_id)| app_id).unwrap_or_default();
+        Ok((response, choice))
+    }
+
+    async fn update_choices(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        id: u32,
+        choices: Vec<String>,
+    ) -> fdo::Result<()> {
+        let caller = self.caller(connection, &header, id).await?;
+        lock(&self.queue).update(&caller, choices);
+        Ok(())
     }
 
     async fn close(

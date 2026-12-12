@@ -96,6 +96,43 @@ pub struct AccessRequest {
 /// selected value of each choice when granted
 pub type Answer = (u32, Vec<(String, String)>);
 
+/// The applications to pick one from, to open something with
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppChooserRequest {
+    pub app_id: String,
+    /// Desktop file IDs, without `.desktop`
+    pub choices: Vec<String>,
+    /// The one picked the last time, or empty
+    pub last_choice: String,
+    /// What is opened, or empty
+    pub uri: String,
+    /// The base name of the file that is opened, or empty
+    pub filename: String,
+}
+
+/// The `response`, one of [`GRANTED`], [`DENIED`] and [`ENDED`], and the
+/// picked application when granted
+pub type AppChoice = (u32, String);
+
+/// Something to ask the user
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    Access(AccessRequest),
+    AppChooser(AppChooserRequest),
+}
+
+impl From<AccessRequest> for Request {
+    fn from(request: AccessRequest) -> Self {
+        Request::Access(request)
+    }
+}
+
+impl From<AppChooserRequest> for Request {
+    fn from(request: AppChooserRequest) -> Self {
+        Request::AppChooser(request)
+    }
+}
+
 /// The portal's side of the service. `id` is the caller's to choose, and names
 /// the request until it is answered: it must not be used again.
 #[zbus::proxy(
@@ -107,6 +144,12 @@ pub type Answer = (u32, Vec<(String, String)>);
 pub trait Dialogs {
     /// Returns once the user answered, or the request ended
     fn access_dialog(&self, id: u32, request: &AccessRequest) -> zbus::Result<Answer>;
+
+    /// Returns once the user picked an application, or the request ended
+    fn choose_application(&self, id: u32, request: &AppChooserRequest) -> zbus::Result<AppChoice>;
+
+    /// Offers other applications in the dialog of a request
+    fn update_choices(&self, id: u32, choices: &[String]) -> zbus::Result<()>;
 
     /// Takes down the dialog of a request, which ends it
     fn close(&self, id: u32) -> zbus::Result<()>;

@@ -10,7 +10,7 @@ use core::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
-use fluo_dialogs::{AccessRequest, Choice, Event, Service};
+use fluo_dialogs::{AccessRequest, AppChooserRequest, Choice, Event, Service};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -57,6 +57,26 @@ pub mod qobject {
             choices: QList_QVariant,
         );
 
+        /// Ask the user to pick one of `choices`, desktop file IDs without
+        /// `.desktop`, to open `uri` or `filename` with. Any of these two and
+        /// `last_choice`, the one picked before, may be empty.
+        #[qsignal]
+        #[cxx_name = "appChooserRequested"]
+        fn app_chooser_requested(
+            self: Pin<&mut Dialogs>,
+            ticket: u32,
+            app_id: QString,
+            choices: QStringList,
+            last_choice: QString,
+            uri: QString,
+            filename: QString,
+        );
+
+        /// Offer these applications instead
+        #[qsignal]
+        #[cxx_name = "choicesChanged"]
+        fn choices_changed(self: Pin<&mut Dialogs>, ticket: u32, choices: QStringList);
+
         /// The request needs no answer any more: take its dialog down
         #[qsignal]
         #[cxx_name = "requestClosed"]
@@ -66,6 +86,10 @@ pub mod qobject {
         /// their order
         #[qinvokable]
         fn grant(self: Pin<&mut Dialogs>, ticket: u32, selected: &QStringList);
+
+        /// The user picks the application to use
+        #[qinvokable]
+        fn choose(self: Pin<&mut Dialogs>, ticket: u32, app_id: &QString);
 
         /// The user refuses
         #[qinvokable]
@@ -103,6 +127,12 @@ impl qobject::Dialogs {
         }
     }
 
+    fn choose(self: Pin<&mut Self>, ticket: u32, app_id: &QString) {
+        if let Some(service) = &self.rust().service {
+            service.choose(ticket, &app_id.to_string());
+        }
+    }
+
     fn deny(self: Pin<&mut Self>, ticket: u32) {
         if let Some(service) = &self.rust().service {
             service.deny(ticket);
@@ -117,6 +147,8 @@ impl qobject::Dialogs {
                 self.available_changed();
             }
             Event::Access { ticket, request } => self.access(ticket, &request),
+            Event::AppChooser { ticket, request } => self.app_chooser(ticket, &request),
+            Event::Choices { ticket, choices } => self.choices_changed(ticket, strings(&choices)),
             Event::Closed { ticket } => self.request_closed(ticket),
         }
     }
@@ -134,6 +166,25 @@ impl qobject::Dialogs {
             list(request.choices.iter().map(choice)),
         );
     }
+
+    fn app_chooser(self: Pin<&mut Self>, ticket: u32, request: &AppChooserRequest) {
+        self.app_chooser_requested(
+            ticket,
+            QString::from(&request.app_id),
+            strings(&request.choices),
+            QString::from(&request.last_choice),
+            QString::from(&request.uri),
+            QString::from(&request.filename),
+        );
+    }
+}
+
+fn strings(items: &[String]) -> QStringList {
+    let mut list = QList::<QString>::default();
+    for item in items {
+        list.append(QString::from(item));
+    }
+    QStringList::from(&list)
 }
 
 /// A choice as a JavaScript object
