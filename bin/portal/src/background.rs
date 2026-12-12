@@ -8,10 +8,13 @@
 //! writes autostart files itself.
 
 use tokio::sync::watch;
-use zbus::{Connection, interface, object_server::SignalEmitter, zvariant::ObjectPath};
+use zbus::{
+    Connection, interface, message::Header, object_server::SignalEmitter, zvariant::ObjectPath,
+};
 
 use crate::{
-    portal::{Options, PATH, SUCCESS, owned},
+    frontend,
+    portal::{Error, Options, PATH, SUCCESS, owned},
     toplevels::AppStates,
 };
 
@@ -31,12 +34,19 @@ impl Background {
 #[interface(name = "org.freedesktop.impl.portal.Background")]
 impl Background {
     /// Applications with no window are not listed: they run in the background
-    async fn get_app_state(&self) -> Options {
-        self.app_states
+    async fn get_app_state(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<Options, Error> {
+        frontend::check(connection, &header).await?;
+        let states = self
+            .app_states
             .borrow()
             .iter()
             .map(|(app_id, state)| (app_id.clone(), owned(*state)))
-            .collect()
+            .collect();
+        Ok(states)
     }
 
     /// Lets the application go on. Asking the user needs a dialog that the
@@ -44,12 +54,15 @@ impl Background {
     #[zbus(out_args("response", "results"))]
     async fn notify_background(
         &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
         _handle: ObjectPath<'_>,
         _app_id: &str,
         _name: &str,
-    ) -> (u32, Options) {
+    ) -> Result<(u32, Options), Error> {
+        frontend::check(connection, &header).await?;
         let results = Options::from([("result".to_owned(), owned(ALLOW_ONCE))]);
-        (SUCCESS, results)
+        Ok((SUCCESS, results))
     }
 
     #[zbus(signal)]

@@ -875,6 +875,9 @@ async fn closing_a_request_takes_the_dialog_down() {
 
     let pending = access(&connection, "closed", HashMap::new());
     let (ticket, _) = shown(&events).await;
+    // Another program cannot close what xdg-desktop-portal asked for
+    assert_stranger_cannot_close(&fixture, "closed");
+    assert!(events.is_empty());
     // One that waits for its turn, and is closed before it comes
     let waiting = access(&connection, "waiting", HashMap::new());
     while close(&connection, "waiting").await.is_err() {
@@ -910,4 +913,102 @@ async fn answers_when_the_shell_goes_away() {
     shown(&events).await;
     drop(service);
     assert_eq!(response(pending).await.0, 2);
+}
+
+/// Calls Close from another program than the one the portal takes calls from
+fn assert_stranger_cannot_close(fixture: &Fixture, token: &str) {
+    let output = std::process::Command::new("gdbus")
+        .args(["call", "--address", &fixture.bus.address, "--dest", NAME])
+        .arg("--object-path")
+        .arg(handle(token).as_str())
+        .args(["--method", "org.freedesktop.impl.portal.Request.Close"])
+        .output();
+    let Ok(output) = output else {
+        eprintln!("Skipped: gdbus is not installed");
+        return;
+    };
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("NotAllowed"), "{error}");
+}
+
+/// The error of a call that must be refused, noting what was called
+async fn refused<B: serde::Serialize + zbus::zvariant::DynamicType>(
+    connection: &Connection,
+    called: &mut Vec<String>,
+    interface: &str,
+    method: &str,
+    body: &B,
+) {
+    let error = connection
+        .call_method(Some(NAME), PATH, Some(interface), method, body)
+        .await
+        .expect_err(method);
+    assert_eq!(
+        error_name(&error).as_deref(),
+        Some("org.freedesktop.portal.Error.NotAllowed"),
+        "{interface}.{method}"
+    );
+    called.push(format!("{interface}.{method}"));
+}
+
+#[tokio::test]
+async fn refuses_every_call_from_other_programs() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    // This test is then just another program
+    fixture.frontend = "/bin/sh".into();
+    fixture.start(&[]).await;
+    let c = &fixture.connect().await;
+    let called = &mut Vec::new();
+    let none = Options::new();
+    let request = handle("refused");
+
+    let question = (&request, APP, "", "Title", "Subtitle", "Body", &none);
+    refused(c, called, ACCESS, "AccessDialog", &question).await;
+    refused(c, called, BACKGROUND, "GetAppState", &()).await;
+    let background = (&request, APP, "App");
+    refused(c, called, BACKGROUND, "NotifyBackground", &background).await;
+    let email = (&request, APP, "", &none);
+    refused(c, called, EMAIL, "ComposeEmail", &email).await;
+    let inhibit = (&request, APP, "", 8u32, &none);
+    refused(c, called, INHIBIT, "Inhibit", &inhibit).await;
+    let added = (APP, "id", &none);
+    refused(c, called, NOTIFICATION, "AddNotification", &added).await;
+    let removed = (APP, "id");
+    refused(c, called, NOTIFICATION, "RemoveNotification", &removed).await;
+    let namespaces = (Vec::<String>::new(),);
+    refused(c, called, SETTINGS, "ReadAll", &namespaces).await;
+    let key = ("io.liri.fluo.background", "mode");
+    refused(c, called, SETTINGS, "Read", &key).await;
+    let wallpaper = (&request, APP, "", "file:///picture.png", &none);
+    refused(c, called, WALLPAPER, "SetWallpaperURI", &wallpaper).await;
+
+    // Nothing is left out: every method the backend exports was tried
+    let xml = fdo::IntrospectableProxy::builder(c)
+        .destination(NAME)
+        .unwrap()
+        .path(PATH)
+        .unwrap()
+        .build()
+        .await
+        .unwrap()
+        .introspect()
+        .await
+        .unwrap();
+    let mut exported = Vec::new();
+    let mut interface = "";
+    for line in xml.lines().map(str::trim) {
+        let name = || line.split('"').nth(1).unwrap_or_default();
+        if line.starts_with("<interface ") {
+            interface = name();
+        } else if line.starts_with("<method ")
+            && interface.starts_with("org.freedesktop.impl.portal.")
+        {
+            exported.push(format!("{interface}.{}", name()));
+        }
+    }
+    exported.sort();
+    called.sort();
+    assert_eq!(&exported, called);
 }

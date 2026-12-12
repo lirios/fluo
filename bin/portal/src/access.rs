@@ -15,6 +15,7 @@ use zbus::{
 };
 
 use crate::{
+    frontend,
     portal::{Error, OTHER, Options, OptionsExt, owned},
     shell::Shell,
 };
@@ -46,6 +47,7 @@ impl Access {
         body: String,
         mut options: Options,
     ) -> Result<(u32, Options), Error> {
+        frontend::check(connection, &header).await?;
         let text = |key| options.string(key).unwrap_or_default().to_owned();
         let mut request = AccessRequest {
             app_id,

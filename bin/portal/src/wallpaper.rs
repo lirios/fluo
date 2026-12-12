@@ -9,9 +9,12 @@
 //! consent, so the picture is never applied unseen.
 
 use settei::{engine::SettingsEngine, value::Value as Setting};
-use zbus::{interface, zvariant::ObjectPath};
+use zbus::{Connection, interface, message::Header, zvariant::ObjectPath};
 
-use crate::portal::{OTHER, Options, OptionsExt, SUCCESS};
+use crate::{
+    frontend,
+    portal::{Error, OTHER, Options, OptionsExt, SUCCESS},
+};
 
 const SCHEMA: &str = "io.liri.fluo.background";
 
@@ -41,30 +44,35 @@ impl Wallpaper {
 
 #[interface(name = "org.freedesktop.impl.portal.Wallpaper")]
 impl Wallpaper {
+    #[allow(clippy::too_many_arguments)]
     #[zbus(name = "SetWallpaperURI")]
     async fn set_wallpaper_uri(
         &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
         _handle: ObjectPath<'_>,
         app_id: &str,
         _parent_window: &str,
         uri: &str,
         options: Options,
-    ) -> u32 {
+    ) -> Result<u32, Error> {
+        frontend::check(connection, &header).await?;
         if options.boolean("show-preview").unwrap_or(false) {
             eprintln!("Not setting the wallpaper for {app_id}: previews need the shell");
-            return OTHER;
+            return Ok(OTHER);
         }
         // "background", "lockscreen" and "both" are all the same picture
         if !uri.contains(':') {
             eprintln!("Not setting the wallpaper for {app_id}: \"{uri}\" is no URI");
-            return OTHER;
+            return Ok(OTHER);
         }
-        match self.set(uri) {
+        let response = match self.set(uri) {
             Ok(()) => SUCCESS,
             Err(error) => {
                 eprintln!("Could not set the wallpaper for {app_id}: {error}");
                 OTHER
             }
-        }
+        };
+        Ok(response)
     }
 }

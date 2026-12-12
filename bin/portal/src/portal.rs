@@ -24,6 +24,7 @@ pub(crate) enum Error {
     ZBus(zbus::Error),
     Failed(String),
     NotFound(String),
+    NotAllowed(String),
 }
 
 /// A vardict of options or results

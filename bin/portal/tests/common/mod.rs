@@ -82,6 +82,8 @@ pub struct Fixture {
     pub portals: Vec<Child>,
     pub bus: Bus,
     pub dir: TempDir,
+    /// The program the portals take calls from: this test, unless changed
+    pub frontend: PathBuf,
 }
 
 impl Drop for Fixture {
@@ -124,6 +126,7 @@ impl Fixture {
             portals: Vec::new(),
             bus,
             dir,
+            frontend: std::env::current_exe().unwrap(),
         })
     }
 
@@ -143,6 +146,7 @@ impl Fixture {
             .env("XDG_DATA_DIRS", self.path("share"))
             .env("XDG_RUNTIME_DIR", self.path("run"))
             .env("XDG_CURRENT_DESKTOP", "Fluo")
+            .env("FLUO_XDG_DESKTOP_PORTAL_PATH", &self.frontend)
             .env("SETTEI_BACKEND", "memory")
             .env("SETTEI_SCHEMA_DIR", self.path("schemas"))
             .env("DBUS_SESSION_BUS_ADDRESS", &self.bus.address)

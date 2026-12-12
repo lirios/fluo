@@ -10,9 +10,12 @@
 use std::env;
 
 use fluo_xdg::{base_dirs, mime_apps};
-use zbus::{Connection, interface, zvariant::ObjectPath};
+use zbus::{Connection, interface, message::Header, zvariant::ObjectPath};
 
-use crate::portal::{OTHER, Options, OptionsExt, SUCCESS};
+use crate::{
+    frontend,
+    portal::{Error, OTHER, Options, OptionsExt, SUCCESS},
+};
 
 const MAILTO: &str = "x-scheme-handler/mailto";
 
@@ -28,11 +31,13 @@ impl Email {
     async fn compose_email(
         &self,
         #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
         _handle: ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
         options: Options,
-    ) -> (u32, Options) {
+    ) -> Result<(u32, Options), Error> {
+        frontend::check(connection, &header).await?;
         let uri = mailto(&options);
         let response = match open(connection, &uri).await {
             Ok(()) => SUCCESS,
@@ -41,7 +46,7 @@ impl Email {
                 OTHER
             }
         };
-        (response, Options::new())
+        Ok((response, Options::new()))
     }
 }
 

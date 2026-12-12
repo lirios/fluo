@@ -27,7 +27,10 @@ use zbus::{
     zvariant::{ObjectPath, OwnedObjectPath},
 };
 
-use crate::portal::{Error, Options, OptionsExt};
+use crate::{
+    frontend,
+    portal::{Error, Options, OptionsExt},
+};
 
 // Flags of Inhibit(); logging out (1) and switching users (2) have no lock
 const SUSPEND: u32 = 4;
@@ -62,6 +65,7 @@ impl Inhibit {
     #[allow(clippy::too_many_arguments)]
     async fn inhibit(
         &self,
+        #[zbus(connection)] connection: &Connection,
         #[zbus(header)] header: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         handle: ObjectPath<'_>,
@@ -70,6 +74,7 @@ impl Inhibit {
         flags: u32,
         options: Options,
     ) -> Result<(), Error> {
+        frontend::check(connection, &header).await?;
         let owner: OwnedUniqueName = header
             .sender()
             .ok_or_else(|| Error::Failed("the caller has no name".into()))?
@@ -127,8 +132,10 @@ impl Request {
     async fn close(
         &self,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] connection: &Connection,
         #[zbus(header)] header: Header<'_>,
-    ) -> fdo::Result<()> {
+    ) -> Result<(), Error> {
+        frontend::check(connection, &header).await?;
         self.inhibitor
             .lock()
             .unwrap_or_else(|error| error.into_inner())

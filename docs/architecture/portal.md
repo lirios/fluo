@@ -39,6 +39,22 @@ neither the session nor the shell has to start it.
 `--replace` takes the name from a running backend, which then exits. Without
 it, a second backend exits with an error.
 
+## Who may call it
+
+Only xdg-desktop-portal. Every method of every interface, `Request.Close`
+included, fails with `org.freedesktop.portal.Error.NotAllowed` for anybody
+else. Sandboxed applications never reach the backend anyway: this keeps other
+programs of the user from using it to open dialogs, set the wallpaper or hold
+inhibitors.
+
+The backend checks which program the caller runs, not the bus name it owns,
+which any program can claim. It takes `xdg-desktop-portal` in `/usr/libexec`,
+`/usr/lib` or `/usr/local/libexec`. Where it is installed elsewhere,
+`FLUO_XDG_DESKTOP_PORTAL_PATH` names it, in the environment of the build or of
+the backend. As with the [dialog service](#the-service), this does not stop a
+program that loads code of its own into the real xdg-desktop-portal, or starts
+the backend with an environment of its own.
+
 ## Choosing the backend
 
 | File | Installed in | Content |
@@ -292,8 +308,6 @@ is doing.
 
 - Such a program can start the real backend with code of its own loaded into
   it, or send a call and then replace itself with the backend's binary.
-- It can also call the backend's `AccessDialog` itself, as the backend takes
-  calls from anyone on the bus.
 - It can own `io.liri.Fluo.Dialogs` when no shell runs, and answer the backend.
   The backend does not check who it asks.
 
@@ -354,6 +368,13 @@ use them, start the compositor, and with it the shell, with the path of yours:
 
 ```sh
 FLUO_PORTAL_PATH="$PWD/target/debug/xdg-desktop-portal-fluo" cargo run -p fluo-compositor
+```
+
+The backend [only takes calls](#who-may-call-it) from xdg-desktop-portal. To
+call it with `gdbus`, start one that takes them from `gdbus` instead:
+
+```sh
+FLUO_XDG_DESKTOP_PORTAL_PATH=/usr/bin/gdbus cargo run -p xdg-desktop-portal-fluo -- --replace
 ```
 
 `cargo test -p xdg-desktop-portal-fluo` runs it on a private bus against

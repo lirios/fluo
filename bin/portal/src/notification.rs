@@ -33,13 +33,17 @@ use fluo_xdg::{
 use futures_util::StreamExt;
 use zbus::{
     Connection, interface,
+    message::Header,
     names::WellKnownName,
     object_server::SignalEmitter,
     proxy,
     zvariant::{ObjectPath, OwnedValue, Value},
 };
 
-use crate::portal::{Error, Options, OptionsExt, PATH, owned};
+use crate::{
+    frontend,
+    portal::{Error, Options, OptionsExt, PATH, owned},
+};
 
 /// The largest icon or sound read from an application
 const MAX_FILE_SIZE: u64 = 16 << 20;
@@ -396,10 +400,13 @@ impl Notification {
 impl Notification {
     async fn add_notification(
         &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
         app_id: &str,
         id: &str,
         notification: Options,
     ) -> Result<(), Error> {
+        frontend::check(connection, &header).await?;
         let mut converted = Converted::new(app_id, &notification);
         let mut files = Vec::new();
         for (fd, hint) in [
@@ -466,7 +473,14 @@ impl Notification {
         Ok(())
     }
 
-    async fn remove_notification(&self, app_id: &str, id: &str) {
+    async fn remove_notification(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        app_id: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        frontend::check(connection, &header).await?;
         let key = (app_id.to_owned(), id.to_owned());
         let removed = self.state().shown.remove(&key);
         if let Some(shown) = removed
@@ -474,6 +488,7 @@ impl Notification {
         {
             eprintln!("Could not withdraw a notification of {app_id}: {error}");
         }
+        Ok(())
     }
 
     /// No categories or button purposes get special treatment

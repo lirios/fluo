@@ -7,6 +7,7 @@
 mod access;
 mod background;
 mod email;
+mod frontend;
 mod inhibit;
 mod notification;
 mod portal;

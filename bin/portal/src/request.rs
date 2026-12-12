@@ -10,11 +10,12 @@ use futures_util::{StreamExt, pin_mut};
 use tokio::sync::Notify;
 use zbus::{
     Connection, ObjectServer, fdo, interface,
+    message::Header,
     names::{BusName, UniqueName},
     zvariant::ObjectPath,
 };
 
-use crate::portal::Error;
+use crate::{frontend, portal::Error};
 
 /// Runs `interaction` while it is wanted. None when `Close` was called, or
 /// `caller`, xdg-desktop-portal, left the bus: the interaction is dropped, and
@@ -65,8 +66,14 @@ struct Request {
 
 #[interface(name = "org.freedesktop.impl.portal.Request")]
 impl Request {
-    async fn close(&self) {
+    async fn close(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), Error> {
+        frontend::check(connection, &header).await?;
         // Kept until it is waited for, if that has not happened yet
         self.closed.notify_one();
+        Ok(())
     }
 }

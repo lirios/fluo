@@ -18,11 +18,15 @@ use settei::{
 use tokio::sync::mpsc;
 use zbus::{
     Connection, interface,
+    message::Header,
     object_server::SignalEmitter,
     zvariant::{OwnedValue, Value},
 };
 
-use crate::portal::{Error, PATH, owned};
+use crate::{
+    frontend,
+    portal::{Error, PATH, owned},
+};
 
 /// The namespaces this portal offers
 pub(crate) const PREFIX: &str = "io.liri.fluo.";
@@ -93,9 +97,13 @@ impl Settings {
 impl Settings {
     async fn read_all(
         &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
         namespaces: Vec<String>,
-    ) -> HashMap<String, HashMap<String, OwnedValue>> {
-        self.engines
+    ) -> Result<HashMap<String, HashMap<String, OwnedValue>>, Error> {
+        frontend::check(connection, &header).await?;
+        let all = self
+            .engines
             .iter()
             .filter(|(id, _)| matches(id, &namespaces))
             .map(|(id, engine)| {
@@ -107,10 +115,18 @@ impl Settings {
                     .collect();
                 (id.clone(), values)
             })
-            .collect()
+            .collect();
+        Ok(all)
     }
 
-    async fn read(&self, namespace: &str, key: &str) -> Result<OwnedValue, Error> {
+    async fn read(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        namespace: &str,
+        key: &str,
+    ) -> Result<OwnedValue, Error> {
+        frontend::check(connection, &header).await?;
         self.get(namespace, key)
     }
 
