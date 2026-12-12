@@ -12,8 +12,8 @@ but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
 It implements the portals that need no user interface, and the ones whose
-dialogs the shell shows, which so far is `Access`. xdg-desktop-portal takes
-the others from another backend.
+dialogs the shell shows, which so far are `Access` and `AppChooser`.
+xdg-desktop-portal takes the others from another backend.
 
 ## Starting
 
@@ -88,6 +88,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | Interface | Version | Backed by |
 | --- | --- | --- |
 | `Access` | | A dialog of the shell's |
+| `AppChooser` | | A dialog of the shell's |
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
 | `Inhibit` | | logind inhibitor locks |
@@ -112,16 +113,27 @@ The parent window is ignored too: the dialog belongs to no window.
 **The request:** the call exports `org.freedesktop.impl.portal.Request` at its
 handle while the dialog is up.
 
-**The dialog** shows its texts as plain text, as they come from applications,
-and cuts off long ones. It comes up by itself, unlike the other dialogs of the
-shell, which the user asks for:
+**The dialog** is one of the [portal's dialogs](#the-dialogs). Deny has the
+focus, and Allow is the answer that waits half a second.
 
-- **Deny has the focus**, and Escape denies. A press outside does nothing.
-- **Allow is enabled after half a second**, so that a click meant for what was
-  there before allows nothing.
-- **It gives way** to the power dialogs, and comes back after them, so that the
-  power button always shows something. While another dialog is open, it waits.
-- **It goes on the first screen**, and the other screens are dimmed.
+### AppChooser
+
+**`ChooseApplication`** asks which application to open something with, in a
+[dialog of the shell's](#dialogs-from-the-shell). xdg-desktop-portal gives the
+desktop file IDs to choose from, and starts the chosen application itself.
+
+The dialog lists the applications with their names and icons, which the shell
+reads from the desktop entries, under the file name or the URI. An ID with no
+entry is listed as it is. `last_choice` is highlighted and has the focus, so
+that Return picks it again; otherwise Cancel has the focus. Picking waits half
+a second, like Allow.
+
+**`UpdateChoices`** replaces the list of an open dialog. A choice that is taken
+away while the user picks it ends the request with response 2.
+
+**Left out:** the `modal` and `content_type` options, the parent window and
+activation tokens. Fluo's compositor has no activation protocol, so no
+`activation_token` is returned.
 
 ### Background
 
@@ -275,12 +287,14 @@ xdg-desktop-portal-gnome reaches it over D-Bus.
 
 | Method | Meaning |
 | --- | --- |
-| `AccessDialog(u id, (sssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something. It returns once the user answered |
+| `AccessDialog(u id, (sssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
+| `ChooseApplication(u id, (sassss) request) -> (u response, s choice)` | Ask the user to pick an application |
+| `UpdateChoices(u id, as choices)` | Offer other applications in that dialog |
 | `Close(u id)` | Take the dialog of a request down, which ends it |
 
-The request holds the application ID, title, subtitle, body, deny label, grant
-label, icon name and choices. `response` is that of the portal specification:
-0 allowed, 1 refused or dismissed, 2 ended otherwise.
+The calls that show a dialog return once the user answered. `response` is that
+of the portal specification: 0 allowed, 1 refused or dismissed, 2 ended
+otherwise.
 
 The interface is private to Fluo: the backend and the shell are always
 installed together. Later dialogs, such as the file chooser, are further
@@ -312,8 +326,8 @@ is doing.
   The backend does not check who it asks.
 
 **IDs:** the backend chooses one for each request, and never uses it again. Two
-calls are handled concurrently, so a `Close` may arrive before the request it
-is about. The shell remembers it, and ends that request when it comes.
+calls are handled concurrently, so a `Close` or an `UpdateChoices` may arrive
+before the request it is about. The shell remembers it until the request comes.
 
 ### When a request ends early
 
@@ -335,13 +349,28 @@ goes away.
 
 - **`crates/dialogs`** (`fluo-dialogs`) is plain Rust and tested. It has the
   backend's proxy and the shell's service, which connects from a thread of its
-  own and hands the requests over one at a time, in the order they came.
+  own and hands the requests over one at a time, of either kind, in the order
+  they came.
 - **`imports/dialogs`** is the QML module `Fluo.Dialogs`, with the singleton
-  `Dialogs`: `accessRequested(ticket, …)` and `requestClosed(ticket)` are
-  emitted on Qt's thread, and `grant(ticket, selected)` and `deny(ticket)`
-  answer.
-- **`shell/Modules/Portal/AccessDialog.qml`** asks the question, on top of
-  `PortalDialog.qml`.
+  `Dialogs`: `accessRequested(ticket, …)`, `appChooserRequested(ticket, …)`,
+  `choicesChanged(ticket, choices)` and `requestClosed(ticket)` are emitted on
+  Qt's thread, and `grant(ticket, selected)`, `choose(ticket, appId)` and
+  `deny(ticket)` answer.
+- **`shell/Modules/Portal/`** has `AccessDialog.qml` and
+  `AppChooserDialog.qml`, on top of `PortalDialog.qml`.
+
+### The dialogs
+
+They show their texts as plain text, as these come from applications, and cut
+off long ones. They come up by themselves, unlike the other dialogs of the
+shell, which the user asks for:
+
+- **Escape refuses.** A press outside does nothing.
+- **Nothing but refusing works for half a second**, so that a click or a key
+  press meant for what was there before does no harm.
+- **They give way** to the power dialogs, and come back after them, so that the
+  power button always shows something. While another dialog is open, they wait.
+- **They go on the first screen**, and the other screens are dimmed.
 
 ## Not implemented
 
@@ -350,7 +379,7 @@ backend in `fluo-portals.conf`.
 
 | Interfaces | Why |
 | --- | --- |
-| Account, AppChooser, FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
+| Account, FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
 | Screenshot, ScreenCast, RemoteDesktop, InputCapture, Clipboard, GlobalShortcuts | fluo-compositor has no capture or input protocols for them yet |
 | Lockdown | Fluo has no lockdown settings. Without a backend nothing is locked down, which is the same |
 
@@ -395,14 +424,16 @@ The dialog service has tests of its own:
 - `tests/dialogs.rs`: a question reaches QML, and the answer gets back.
 
 The tests on a private bus are skipped without `dbus-daemon`. What is not
-tested without a session is the dialog itself.
+tested without a session is the dialogs themselves.
 
 ## Current limits
 
 - **Dialogs:** the interfaces above, and Wallpaper previews, wait for the
-  shell. `Access` needs the shell to run.
-- **The access dialog** goes on the first screen only, and not on the lock
-  screen: it waits under it.
+  shell. `Access` and `AppChooser` need the shell to run.
+- **The dialogs** go on the first screen only, and not on the lock screen: they
+  wait under it.
+- **`AppChooser`** returns no activation token, so the chosen application may
+  not come to the front.
 - **`NotifyBackground`** never asks the user.
 - **Inhibit** cannot hold back logging out or switching users.
 - **Email** ignores `activation_token`, because the launcher takes none.

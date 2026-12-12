@@ -5,6 +5,7 @@
 //! See docs/architecture/portal.md.
 
 mod access;
+mod app_chooser;
 mod background;
 mod email;
 mod frontend;
@@ -67,7 +68,8 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let server = connection.object_server();
     let app_states = toplevels::watch();
     let shell = shell::Shell::new(&connection).await?;
-    server.at(PATH, access::Access::new(shell)).await?;
+    server.at(PATH, access::Access::new(shell.clone())).await?;
+    server.at(PATH, app_chooser::AppChooser::new(shell)).await?;
     server
         .at(PATH, background::Background::new(app_states.clone()))
         .await?;

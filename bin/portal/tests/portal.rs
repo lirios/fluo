@@ -15,7 +15,7 @@ use std::{
 };
 
 use common::*;
-use fluo_dialogs::{AccessRequest, Event, Service};
+use fluo_dialogs::{AccessRequest, AppChooserRequest, Event, Service};
 use futures_util::StreamExt;
 use zbus::{
     Connection, Proxy, fdo, interface,
@@ -25,6 +25,7 @@ use zbus::{
 };
 
 const ACCESS: &str = "org.freedesktop.impl.portal.Access";
+const APP_CHOOSER: &str = "org.freedesktop.impl.portal.AppChooser";
 const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
 const EMAIL: &str = "org.freedesktop.impl.portal.Email";
 const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
@@ -94,6 +95,7 @@ async fn exports_only_the_interfaces_it_implements() {
         .unwrap();
     for iface in [
         ACCESS,
+        APP_CHOOSER,
         BACKGROUND,
         EMAIL,
         INHIBIT,
@@ -966,6 +968,11 @@ async fn refuses_every_call_from_other_programs() {
 
     let question = (&request, APP, "", "Title", "Subtitle", "Body", &none);
     refused(c, called, ACCESS, "AccessDialog", &question).await;
+    let apps = vec!["org.example.Viewer"];
+    let chooser = (&request, APP, "", &apps, &none);
+    refused(c, called, APP_CHOOSER, "ChooseApplication", &chooser).await;
+    let update = (&request, &apps);
+    refused(c, called, APP_CHOOSER, "UpdateChoices", &update).await;
     refused(c, called, BACKGROUND, "GetAppState", &()).await;
     let background = (&request, APP, "App");
     refused(c, called, BACKGROUND, "NotifyBackground", &background).await;
@@ -1011,4 +1018,120 @@ async fn refuses_every_call_from_other_programs() {
     exported.sort();
     called.sort();
     assert_eq!(&exported, called);
+}
+
+/// Calls ChooseApplication, which answers once the user did
+fn choose(
+    connection: &Connection,
+    token: &str,
+    choices: &[&'static str],
+    options: HashMap<&'static str, Value<'static>>,
+) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    let choices = choices.to_vec();
+    tokio::spawn(async move {
+        let body = (handle, APP, "", choices, options);
+        call(&connection, APP_CHOOSER, "ChooseApplication", &body).await
+    })
+}
+
+async fn update_choices(connection: &Connection, token: &str, choices: &[&str]) {
+    let body = (handle(token), choices);
+    call::<_, ()>(connection, APP_CHOOSER, "UpdateChoices", &body)
+        .await
+        .unwrap();
+}
+
+async fn applications_shown(events: &async_channel::Receiver<Event>) -> (u32, AppChooserRequest) {
+    match next_event(events).await {
+        Event::AppChooser { ticket, request } => (ticket, request),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn asks_the_shell_which_application_to_use() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    // Without a shell there is nobody to ask
+    let (answer, results) = response(choose(&connection, "none", &["one"], HashMap::new())).await;
+    assert_eq!(answer, 2);
+    assert!(results.is_empty());
+
+    let (service, events) = shell(&fixture).await;
+    let options = HashMap::from([
+        ("last_choice", Value::from("two")),
+        ("uri", Value::from("https://example.org/")),
+        ("filename", Value::from("page.html")),
+    ]);
+    let pending = choose(&connection, "chosen", &["one", "two"], options);
+    let (ticket, request) = applications_shown(&events).await;
+    assert_eq!(request.app_id, APP);
+    assert_eq!(request.choices, ["one", "two"]);
+    assert_eq!(request.last_choice, "two");
+    assert_eq!(request.uri, "https://example.org/");
+    assert_eq!(request.filename, "page.html");
+
+    update_choices(&connection, "chosen", &["two", "three"]).await;
+    assert_eq!(
+        next_event(&events).await,
+        Event::Choices {
+            ticket,
+            choices: vec!["two".into(), "three".into()]
+        }
+    );
+    service.choose(ticket, "three");
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    assert_eq!(*results["choice"], Value::from("three"));
+
+    // The request is over: there is nothing to update
+    let gone = (handle("chosen"), vec!["one"]);
+    let error = call::<_, ()>(&connection, APP_CHOOSER, "UpdateChoices", &gone)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error_name(&error).as_deref(),
+        Some("org.freedesktop.portal.Error.NotFound")
+    );
+
+    let pending = choose(&connection, "cancelled", &["one"], HashMap::new());
+    let (ticket, _) = applications_shown(&events).await;
+    service.deny(ticket);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 1);
+    assert!(results.is_empty());
+
+    let pending = choose(&connection, "closed", &["one"], HashMap::new());
+    let (ticket, _) = applications_shown(&events).await;
+    close(&connection, "closed").await.unwrap();
+    assert_eq!(response(pending).await.0, 2);
+    assert_eq!(next_event(&events).await, Event::Closed { ticket });
+}
+
+#[tokio::test]
+async fn names_requests_apart_across_interfaces() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    // The first request of each interface, at the same time
+    let allowed = access(&connection, "access", HashMap::new());
+    let (first, _) = shown(&events).await;
+    let chosen = choose(&connection, "chooser", &["one"], HashMap::new());
+    close(&connection, "access").await.unwrap();
+    assert_eq!(response(allowed).await.0, 2);
+
+    assert_eq!(next_event(&events).await, Event::Closed { ticket: first });
+    let (ticket, _) = applications_shown(&events).await;
+    service.choose(ticket, "one");
+    assert_eq!(response(chosen).await.0, 0);
 }
