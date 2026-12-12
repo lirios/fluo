@@ -181,7 +181,7 @@ it handles screens, frames and console switches.
 | --- | --- |
 | `bin/compositor/` | Smithay compositor with a nested winit backend and a tty backend for real logins, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager: starts the compositor and applications, and works with systemd and logind. |
-| `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs. |
+| `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs, and the access prompts. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
 | `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |

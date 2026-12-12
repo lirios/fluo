@@ -15,6 +15,7 @@ use std::{
 };
 
 use common::*;
+use fluo_dialogs::{AccessRequest, Event, Service};
 use futures_util::StreamExt;
 use zbus::{
     Connection, Proxy, fdo, interface,
@@ -23,6 +24,7 @@ use zbus::{
     zvariant::{Fd, ObjectPath, OwnedValue, Structure, Value},
 };
 
+const ACCESS: &str = "org.freedesktop.impl.portal.Access";
 const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
 const EMAIL: &str = "org.freedesktop.impl.portal.Email";
 const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
@@ -91,6 +93,7 @@ async fn exports_only_the_interfaces_it_implements() {
         .await
         .unwrap();
     for iface in [
+        ACCESS,
         BACKGROUND,
         EMAIL,
         INHIBIT,
@@ -100,7 +103,7 @@ async fn exports_only_the_interfaces_it_implements() {
     ] {
         assert!(xml.contains(&format!("\"{iface}\"")), "{iface} is missing");
     }
-    for iface in ["Lockdown", "FileChooser", "Access", "Screenshot"] {
+    for iface in ["Lockdown", "FileChooser", "Account", "Screenshot"] {
         assert!(!xml.contains(iface), "{iface} is exported");
     }
 
@@ -728,4 +731,183 @@ async fn replaces_a_running_backend_only_when_asked() {
     assert!(!refused.success());
     fixture.start(&["--replace"]).await;
     assert!(fixture.exit_status(0).await.success());
+}
+
+/// A shell that serves the dialogs, and what it was told
+async fn shell(fixture: &Fixture) -> (Service, async_channel::Receiver<Event>) {
+    let (sender, events) = async_channel::unbounded();
+    // The only program it lets ask
+    let portal = env!("CARGO_BIN_EXE_xdg-desktop-portal-fluo");
+    let service = Service::start_on(fixture.builder(), portal, move |event| {
+        let _ = sender.try_send(event);
+    })
+    .unwrap();
+    assert_eq!(next_event(&events).await, Event::Serving);
+    (service, events)
+}
+
+async fn next_event(events: &async_channel::Receiver<Event>) -> Event {
+    tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("the shell heard nothing")
+        .unwrap()
+}
+
+async fn shown(events: &async_channel::Receiver<Event>) -> (u32, AccessRequest) {
+    match next_event(events).await {
+        Event::Access { ticket, request } => (ticket, request),
+        other => panic!("{other:?}"),
+    }
+}
+
+type Response = zbus::Result<(u32, Options)>;
+
+/// Calls AccessDialog, which answers once the user did
+fn access(
+    connection: &Connection,
+    token: &str,
+    options: HashMap<&'static str, Value<'static>>,
+) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let body = (
+            handle,
+            APP,
+            "",
+            "Use the camera?",
+            "App wants to use the camera",
+            "You can change this later.",
+            options,
+        );
+        call(&connection, ACCESS, "AccessDialog", &body).await
+    })
+}
+
+async fn response(call: tokio::task::JoinHandle<Response>) -> (u32, Options) {
+    tokio::time::timeout(Duration::from_secs(5), call)
+        .await
+        .expect("no answer came")
+        .unwrap()
+        .unwrap()
+}
+
+/// Calls Close on the request at `token`
+async fn close(connection: &Connection, token: &str) -> zbus::Result<()> {
+    connection
+        .call_method(
+            Some(NAME),
+            handle(token),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn asks_the_shell_for_access() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    // Without a shell there is nobody to ask
+    let (answer, results) = response(access(&connection, "none", HashMap::new())).await;
+    assert_eq!(answer, 2);
+    assert!(results.is_empty());
+
+    let (service, events) = shell(&fixture).await;
+    let choices = vec![(
+        "camera".to_owned(),
+        "Camera".to_owned(),
+        vec![
+            ("front".to_owned(), "Front".to_owned()),
+            ("back".to_owned(), "Back".to_owned()),
+        ],
+        "back".to_owned(),
+    )];
+    let options = HashMap::from([
+        ("grant_label", Value::from("Allow")),
+        ("icon", Value::from("camera-web-symbolic")),
+        ("choices", Value::from(choices)),
+    ]);
+    let pending = access(&connection, "granted", options);
+    let (ticket, request) = shown(&events).await;
+    assert_eq!(request.app_id, APP);
+    assert_eq!(request.title, "Use the camera?");
+    assert_eq!(request.subtitle, "App wants to use the camera");
+    assert_eq!(request.body, "You can change this later.");
+    assert_eq!(request.grant_label, "Allow");
+    assert_eq!(request.deny_label, "");
+    assert_eq!(request.icon, "camera-web-symbolic");
+    assert_eq!(request.choices[0].options.len(), 2);
+    assert_eq!(request.choices[0].selected, "back");
+    service.grant(ticket, &["front".to_owned()]);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    assert_eq!(
+        *results["choices"],
+        Value::from(vec![("camera".to_owned(), "front".to_owned())])
+    );
+
+    let pending = access(&connection, "denied", HashMap::new());
+    let (ticket, _) = shown(&events).await;
+    service.deny(ticket);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 1);
+    assert!(results.is_empty());
+
+    // The request object is gone with the answer
+    assert!(close(&connection, "denied").await.is_err());
+}
+
+#[tokio::test]
+async fn closing_a_request_takes_the_dialog_down() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (_service, events) = shell(&fixture).await;
+
+    let pending = access(&connection, "closed", HashMap::new());
+    let (ticket, _) = shown(&events).await;
+    // One that waits for its turn, and is closed before it comes
+    let waiting = access(&connection, "waiting", HashMap::new());
+    while close(&connection, "waiting").await.is_err() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(response(waiting).await.0, 2);
+    assert!(events.is_empty());
+
+    close(&connection, "closed").await.unwrap();
+    assert_eq!(response(pending).await.0, 2);
+    assert_eq!(next_event(&events).await, Event::Closed { ticket });
+
+    // So does a caller that leaves the bus without closing
+    let leaving = fixture.connect().await;
+    let pending = access(&leaving, "left", HashMap::new());
+    let (ticket, _) = shown(&events).await;
+    pending.abort();
+    let _ = pending.await;
+    leaving.close().await.unwrap();
+    assert_eq!(next_event(&events).await, Event::Closed { ticket });
+}
+
+#[tokio::test]
+async fn answers_when_the_shell_goes_away() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    let pending = access(&connection, "restart", HashMap::new());
+    shown(&events).await;
+    drop(service);
+    assert_eq!(response(pending).await.0, 2);
 }

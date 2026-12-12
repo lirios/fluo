@@ -11,9 +11,9 @@ replaces [xdg-desktop-portal-liri](https://github.com/lirios/xdg-desktop-portal-
 but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
-It implements the portals that need no user interface. The ones that need
-dialogs will come from the shell, and until then xdg-desktop-portal takes them
-from another backend.
+It implements the portals that need no user interface, and the ones whose
+dialogs the shell shows, which so far is `Access`. xdg-desktop-portal takes
+the others from another backend.
 
 ## Starting
 
@@ -50,9 +50,10 @@ it, a second backend exits with an error.
 
 For each interface, xdg-desktop-portal takes the first backend in
 `fluo-portals.conf` that implements it. Fluo's comes first, and the GTK
-backend fills in the rest when it is installed. Besides the dialogs, the GTK
-backend provides `Access`. Without an Access backend, xdg-desktop-portal does
-not offer the Background, Wallpaper, Camera and Location portals at all.
+backend fills in the rest when it is installed. Fluo provides `Access`, so
+that xdg-desktop-portal offers the Background, Wallpaper, Camera and Location
+portals without another backend: without an Access backend it does not offer
+them at all.
 
 **Where xdg-desktop-portal looks:**
 
@@ -70,12 +71,41 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 
 | Interface | Version | Backed by |
 | --- | --- | --- |
+| `Access` | | A dialog of the shell's |
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
 | `Inhibit` | | logind inhibitor locks |
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
 | `Wallpaper` | | Settei |
+
+### Access
+
+**`AccessDialog`** asks the user to allow or deny something, such as the use of
+the camera, in a [dialog of the shell's](#dialogs-from-the-shell).
+
+| Option | Use |
+| --- | --- |
+| `deny_label`, `grant_label` | The labels of the two buttons, which are Deny and Allow by default |
+| `icon` | An icon above the title |
+| `choices` | A check box for each yes or no choice, and radio buttons for the others. The results have what was picked, when access is granted |
+| `modal` | Ignored: the shell's dialogs are always modal |
+
+The parent window is ignored too: the dialog belongs to no window.
+
+**The request:** the call exports `org.freedesktop.impl.portal.Request` at its
+handle while the dialog is up.
+
+**The dialog** shows its texts as plain text, as they come from applications,
+and cuts off long ones. It comes up by itself, unlike the other dialogs of the
+shell, which the user asks for:
+
+- **Deny has the focus**, and Escape denies. A press outside does nothing.
+- **Allow is enabled after half a second**, so that a click meant for what was
+  there before allows nothing.
+- **It gives way** to the power dialogs, and comes back after them, so that the
+  power button always shows something. While another dialog is open, it waits.
+- **It goes on the first screen**, and the other screens are dimmed.
 
 ### Background
 
@@ -93,7 +123,8 @@ connection the list stays empty.
 **`RunningApplicationsChanged`** is emitted when the list changes.
 
 **`NotifyBackground`** answers at once with `result` 2, which allows this
-instance. Asking the user is a dialog for the shell.
+instance. Asking the user needs a dialog of its own, which the shell does not
+have yet.
 
 **`EnableAutostart`** is not implemented. It is deprecated, and
 xdg-desktop-portal writes autostart files itself.
@@ -211,6 +242,93 @@ draws the same background, so `set-on` makes no difference.
 is 2, and nothing changes. xdg-desktop-portal takes the preview as the user's
 consent, so the picture is never applied unseen.
 
+## Dialogs from the shell
+
+The backend has no user interface: it asks the shell for dialogs, over D-Bus on
+the session bus. The [shell link](shell-link.md) is no way there, as the
+backend starts through D-Bus activation and gets no privileged connection.
+GNOME does the same: gnome-shell has the screenshot UI, and
+xdg-desktop-portal-gnome reaches it over D-Bus.
+
+### The service
+
+| | |
+| --- | --- |
+| Bus name and interface | `io.liri.Fluo.Dialogs` |
+| Object | `/io/liri/Fluo/Dialogs` |
+
+| Method | Meaning |
+| --- | --- |
+| `AccessDialog(u id, (sssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something. It returns once the user answered |
+| `Close(u id)` | Take the dialog of a request down, which ends it |
+
+The request holds the application ID, title, subtitle, body, deny label, grant
+label, icon name and choices. `response` is that of the portal specification:
+0 allowed, 1 refused or dismissed, 2 ended otherwise.
+
+The interface is private to Fluo: the backend and the shell are always
+installed together. Later dialogs, such as the file chooser, are further
+methods of it.
+
+**Who may call it:** only Fluo's backend. On every call, `Close` included, the
+shell checks that the caller:
+
+1. owns `org.freedesktop.impl.portal.desktop.fluo`, and
+2. runs the backend's installed binary. The name alone proves nothing, as any
+   program can claim it while the backend is not running, or take it over with
+   `ReplaceExisting`.
+
+The path of the binary is built into the shell: CMake passes
+`FLUO_PORTAL_PATH` to Cargo. The same variable in the shell's environment
+overrides it. A shell built without it refuses every call. The files are
+compared, not their names, so after reinstalling, restart the backend.
+
+The shell's own name cannot be taken from it while it runs. Sandboxed
+applications reach neither the backend nor this service, as Flatpak filters the
+session bus.
+
+**What this does not stop:** D-Bus cannot prove what a program of the same user
+is doing.
+
+- Such a program can start the real backend with code of its own loaded into
+  it, or send a call and then replace itself with the backend's binary.
+- It can also call the backend's `AccessDialog` itself, as the backend takes
+  calls from anyone on the bus.
+- It can own `io.liri.Fluo.Dialogs` when no shell runs, and answer the backend.
+  The backend does not check who it asks.
+
+**IDs:** the backend chooses one for each request, and never uses it again. Two
+calls are handled concurrently, so a `Close` may arrive before the request it
+is about. The shell remembers it, and ends that request when it comes.
+
+### When a request ends early
+
+| What happens | What follows |
+| --- | --- |
+| No shell runs | The call fails with `ServiceUnknown` |
+| The shell exits, restarts or reloads while the dialog is up | The bus fails the call with `NoReply`. The new shell does not show the dialog again |
+| xdg-desktop-portal closes the request, or leaves the bus | The backend calls `Close`, and the dialog is taken down |
+| The backend leaves the bus, or is replaced | The shell takes its dialogs down |
+
+In each case that leaves xdg-desktop-portal to answer, the response is 2, so
+access is refused. The backend never retries, as the application can ask again.
+
+**A shell that reloads** starts its new service before the old one is gone, so
+it asks for the name without replacing the owner, and gets it when the old one
+goes away.
+
+### In the shell
+
+- **`crates/dialogs`** (`fluo-dialogs`) is plain Rust and tested. It has the
+  backend's proxy and the shell's service, which connects from a thread of its
+  own and hands the requests over one at a time, in the order they came.
+- **`imports/dialogs`** is the QML module `Fluo.Dialogs`, with the singleton
+  `Dialogs`: `accessRequested(ticket, …)` and `requestClosed(ticket)` are
+  emitted on Qt's thread, and `grant(ticket, selected)` and `deny(ticket)`
+  answer.
+- **`shell/Modules/Portal/AccessDialog.qml`** asks the question, on top of
+  `PortalDialog.qml`.
+
 ## Not implemented
 
 These are not exported, so xdg-desktop-portal takes them from the next
@@ -218,22 +336,9 @@ backend in `fluo-portals.conf`.
 
 | Interfaces | Why |
 | --- | --- |
-| Access, Account, AppChooser, FileChooser, Print, DynamicLauncher | They show dialogs, which the shell will provide |
+| Account, AppChooser, FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
 | Screenshot, ScreenCast, RemoteDesktop, InputCapture, Clipboard, GlobalShortcuts | fluo-compositor has no capture or input protocols for them yet |
 | Lockdown | Fluo has no lockdown settings. Without a backend nothing is locked down, which is the same |
-
-## Dialogs from the shell
-
-How the backend will ask Quickshell for dialogs is still open. The closest
-precedent is GNOME:
-
-- The interactive screenshot UI belongs to gnome-shell, and
-  xdg-desktop-portal-gnome reaches it over D-Bus.
-- gnome-shell accepts the call only from the portal's well-known bus name.
-
-A D-Bus interface owned by the shell, with the same check, fits Fluo too. The
-backend would also have to relay the dialog's result, and cancel the dialog
-when xdg-desktop-portal closes the request.
 
 ## Development
 
@@ -244,6 +349,13 @@ tree in place of the installed one:
 cargo run -p xdg-desktop-portal-fluo -- --replace
 ```
 
+The shell refuses the dialogs of a backend that is not the installed one. To
+use them, start the compositor, and with it the shell, with the path of yours:
+
+```sh
+FLUO_PORTAL_PATH="$PWD/target/debug/xdg-desktop-portal-fluo" cargo run -p fluo-compositor
+```
+
 `cargo test -p xdg-desktop-portal-fluo` runs it on a private bus against
 mocks of:
 
@@ -252,12 +364,24 @@ mocks of:
 - logind
 - an application
 
-The tests are skipped without `dbus-daemon`.
+The dialogs are asked of the real service of `fluo-dialogs`, in the test's
+process.
+
+The dialog service has tests of its own:
+
+- `cargo test -p fluo-dialogs`: the queue, the proxy against the service over a
+  peer-to-peer connection, and who may call it on a private bus.
+- `tests/dialogs.rs`: a question reaches QML, and the answer gets back.
+
+The tests on a private bus are skipped without `dbus-daemon`. What is not
+tested without a session is the dialog itself.
 
 ## Current limits
 
 - **Dialogs:** the interfaces above, and Wallpaper previews, wait for the
-  shell.
+  shell. `Access` needs the shell to run.
+- **The access dialog** goes on the first screen only, and not on the lock
+  screen: it waits under it.
 - **`NotifyBackground`** never asks the user.
 - **Inhibit** cannot hold back logging out or switching users.
 - **Email** ignores `activation_token`, because the launcher takes none.

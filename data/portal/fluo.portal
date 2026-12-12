@@ -5,6 +5,6 @@
 # others from the next backend in fluo-portals.conf
 [portal]
 DBusName=org.freedesktop.impl.portal.desktop.fluo
-Interfaces=org.freedesktop.impl.portal.Background;org.freedesktop.impl.portal.Email;org.freedesktop.impl.portal.Inhibit;org.freedesktop.impl.portal.Notification;org.freedesktop.impl.portal.Settings;org.freedesktop.impl.portal.Wallpaper;
+Interfaces=org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.Background;org.freedesktop.impl.portal.Email;org.freedesktop.impl.portal.Inhibit;org.freedesktop.impl.portal.Notification;org.freedesktop.impl.portal.Settings;org.freedesktop.impl.portal.Wallpaper;
 # For xdg-desktop-portal before 1.18, which has no portals.conf
 UseIn=fluo

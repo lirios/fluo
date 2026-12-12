@@ -186,12 +186,12 @@ impl Fixture {
         panic!("portal {index} did not exit");
     }
 
+    pub fn builder(&self) -> zbus::connection::Builder<'_> {
+        zbus::connection::Builder::address(self.bus.address.as_str()).unwrap()
+    }
+
     pub async fn connect(&self) -> Connection {
-        zbus::connection::Builder::address(self.bus.address.as_str())
-            .unwrap()
-            .build()
-            .await
-            .unwrap()
+        self.builder().build().await.unwrap()
     }
 
     pub fn write(&self, name: &str, text: &str) {

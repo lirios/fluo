@@ -39,8 +39,8 @@ impl Background {
             .collect()
     }
 
-    /// Lets the application go on. Asking the user is for the shell, once it
-    /// can show dialogs.
+    /// Lets the application go on. Asking the user needs a dialog that the
+    /// shell does not have yet.
     #[zbus(out_args("response", "results"))]
     async fn notify_background(
         &self,

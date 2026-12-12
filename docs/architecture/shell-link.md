@@ -99,21 +99,8 @@ and the whole key press from a real keyboard.
 
 ## Dialogs for the portal
 
-The portal will need the shell to show dialogs too, such as access prompts and
-file choosers, and to get what the user answered. It cannot use this link: it
-starts through D-Bus activation, and does not get a privileged connection, as
-[the portal](portal.md#starting) explains. Nothing is built for it yet. The
-questions that follow will look like the power menu here, with an identifier
-that the shell answers, and what is open is the way there:
-
-- **Through the compositor.** The portal asks the compositor, which asks the
-  shell with a new message here. It keeps one place that talks to the shell,
-  and the compositor knows when no shell is bound, but it makes the compositor
-  carry dialogs that are none of its business.
-- **Through D-Bus.** The shell serves a bus name that only the portal may call,
-  which the shell can check by who owns `org.freedesktop.impl.portal.desktop.fluo`.
-  It is what the portal already does with the shell's notifications, and it
-  needs a service in the shell, which this link does not.
+The portal's dialogs do not go over this link: the shell serves them on the
+session bus. See [dialogs from the shell](portal.md#dialogs-from-the-shell).
 
 ## Current limits
 

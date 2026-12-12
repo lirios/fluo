@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Fluo's backend for xdg-desktop-portal: the portals that need no user
-//! interface. See docs/architecture/portal.md.
+//! Fluo's backend for xdg-desktop-portal. It asks the shell for the dialogs.
+//! See docs/architecture/portal.md.
 
+mod access;
 mod background;
 mod email;
 mod inhibit;
 mod notification;
 mod portal;
+mod request;
 mod settings;
+mod shell;
 mod toplevels;
 mod wallpaper;
 
@@ -62,6 +65,8 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let connection = Connection::session().await?;
     let server = connection.object_server();
     let app_states = toplevels::watch();
+    let shell = shell::Shell::new(&connection).await?;
+    server.at(PATH, access::Access::new(shell)).await?;
     server
         .at(PATH, background::Background::new(app_states.clone()))
         .await?;
