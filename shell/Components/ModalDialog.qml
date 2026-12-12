@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Widgets
 import Fluid as MD
 
 // Material 3 dialog that covers every screen with a scrim, blocking input to
 // everything below it and holding the keyboard until it is closed.
 // Show it with open(). The windows stay mapped while the dialog is closed.
-// Only one dialog can be open at a time.
+// Only one dialog can be open at a time, unless the open one yields.
 Scope {
     id: dialog
 
@@ -21,8 +23,15 @@ Scope {
     // Screen the dialog is shown on, the others only get the scrim
     property ShellScreen screen: Quickshell.screens[0] ?? null
 
+    // Title and text are shown as plain text
     property string title
     property string text
+
+    // Icon shown above the title, drawn in one color as symbolic icons are
+    property url iconSource
+
+    // Whether another dialog may take the place of this one, closing it
+    property bool yields: false
 
     // Buttons shown at the bottom right, usually of type MD.Button.Text
     property alias actions: actionsRow.data
@@ -34,11 +43,19 @@ Scope {
 
     property bool _opened: false
 
-    // Returns false, without opening, if another dialog is already open
+    // The user closed it as closePolicy allows, rather than with an action
+    signal dismissed
+
+    // Returns false, without opening, if another dialog is open and does not
+    // yield
     function open() {
-        if (ModalState.current && ModalState.current !== dialog) {
-            console.warn("Cannot open modal dialog", title, "while", ModalState.current.title, "is open");
-            return false;
+        const current = ModalState.current;
+        if (current && current !== dialog) {
+            if (!current.yields) {
+                console.warn("Cannot open modal dialog", title, "while", current.title, "is open");
+                return false;
+            }
+            current.close();
         }
         // A popup would stay below the scrim, holding the input
         PopupState.close();
@@ -58,8 +75,10 @@ Scope {
     }
 
     function _closeIf(policy) {
-        if (closePolicy & policy)
+        if (opened && closePolicy & policy) {
             close();
+            dismissed();
+        }
     }
 
     Component.onDestruction: _release()
@@ -116,12 +135,32 @@ Scope {
                 anchors.margins: MD.Tokens.measurement.space300
                 spacing: MD.Tokens.measurement.space200
 
+                IconImage {
+                    Layout.alignment: Qt.AlignHCenter
+
+                    implicitSize: MD.Tokens.measurement.space300
+                    source: dialog.iconSource
+                    visible: dialog.iconSource.toString() !== ""
+
+                    // Symbolic icons are drawn in one dark color
+                    layer.enabled: visible
+                    layer.effect: MultiEffect {
+                        brightness: 1.0
+                        colorization: 1.0
+                        colorizationColor: MD.Style.secondaryColor
+                    }
+                }
+
                 MD.Label {
                     Layout.fillWidth: true
 
                     text: dialog.title
+                    textFormat: Text.PlainText
                     typescale: MD.Tokens.typescale.headlineSmall
+                    horizontalAlignment: dialog.iconSource.toString() !== "" ? Text.AlignHCenter : Text.AlignLeft
                     wrapMode: MD.Label.Wrap
+                    // A long one would push the actions off the screen
+                    maximumLineCount: 3
                     visible: text !== ""
                 }
 
@@ -129,6 +168,8 @@ Scope {
                     Layout.fillWidth: true
 
                     text: dialog.text
+                    textFormat: Text.PlainText
+                    maximumLineCount: 8
                     typescale: MD.Tokens.typescale.bodyMedium
                     color: MD.Style.onSurfaceVariantColor
                     wrapMode: MD.Label.Wrap
