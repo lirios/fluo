@@ -16,12 +16,13 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
-          dnf install -y cargo cmake ninja-build mold findutils gcc-c++ git pkgconf-pkg-config \
+          dnf install -y cargo cmake ninja-build mold findutils gcc-c++ git pkgconf-pkg-config mold \
             libxkbcommon-devel wayland-devel libxcrypt-devel pango-devel cairo-devel cairo-gobject-devel dbus-daemon qt6-qtdeclarative-devel qt6-qtshadertools-devel \
             libdrm-devel libinput-devel mesa-libgbm-devel systemd-devel
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: recursive
       - name: Build and stage Fluo
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
