@@ -27,7 +27,8 @@
         What pressing the power button does.
         Possible values are "interactive" (ask what to do), "suspend",
         "hibernate", "power-off" or "nothing".
-        Until the shell can be asked, "interactive" suspends.
+        When the shell cannot be asked, or is not on the lock screen,
+        "interactive" suspends.
       </description>
     </key>
     <key name="power-button-long-press-action" enum="io.liri.fluo.PowerButtonLongPressAction">

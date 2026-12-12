@@ -11,6 +11,7 @@ license.workspace = true
 cairo-rs = "0.21"
 fluo-backlight = { path = "../../crates/backlight" }
 fluo-logind = { path = "../../crates/logind" }
+fluo-shell-protocol = { path = "../../crates/shell-protocol", features = ["server"] }
 pango = "0.21"
 pangocairo = "0.21"
 rustix = { version = "1", features = ["fs"] }
@@ -34,6 +35,10 @@ settei = { git = "https://github.com/lirios/settei.git", default-features = fals
 zbus = "5"
 
 [dev-dependencies]
+# The shell's library, against the real compositor
+fluo-shell-client = { path = "../../crates/shell-client" }
+# The shell's side, to play the shell in tests
+fluo-shell-protocol = { path = "../../crates/shell-protocol", features = ["client", "server"] }
 tempfile = "3"
 # Build screen modes without a GPU
 drm-ffi = "0.9"

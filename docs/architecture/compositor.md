@@ -40,7 +40,8 @@ A value that is not one of these keeps the key's default.
   hibernate, whatever the settings say.
 - **Power button** (`KEY_POWER` and `KEY_POWER2`) does what
   `power-button-action` says. `interactive` should ask the shell to show its
-  power choices, but the shell cannot be told yet, so it suspends.
+  power choices through [the shell link](shell-link.md). The shell shows them,
+  and the system suspends instead when it cannot be asked or does not answer.
 - **Holding the power button** for 5 seconds, as long as logind waits, does
   `power-button-long-press-action` instead, and releasing the button after
   that does nothing. The default is `nothing`, as in logind. When it is
@@ -75,8 +76,8 @@ let polkit ask for a password: an active local session may do them without.
 
 ## Current limits
 
-- **`interactive` suspends**, until a private protocol lets the compositor ask
-  the shell to show its power choices.
+- **`interactive` suspends on the lock screen**, where the shell does not draw
+  the power menu.
 - **Long press** only for the power button, with a fixed duration. logind also
   has one for the suspend and hibernate keys, which by default hibernates for
   the suspend key. Fluo does nothing for them.

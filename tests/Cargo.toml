@@ -27,6 +27,11 @@ path = "brightness.rs"
 harness = false
 
 [[test]]
+name = "compositor"
+path = "compositor.rs"
+harness = false
+
+[[test]]
 name = "computer"
 path = "computer.rs"
 harness = false

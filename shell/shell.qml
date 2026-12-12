@@ -22,5 +22,7 @@ ShellRoot {
 
     PowerConfirmationDialog {}
 
+    PowerMenuDialog {}
+
     Lock {}
 }

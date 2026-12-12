@@ -26,6 +26,10 @@ const SCHEMA: &str = "io.liri.fluo.power";
 /// Where the kernel lists the power supplies
 pub(crate) const POWER_SUPPLY: &str = "/sys/class/power_supply";
 
+/// How long the shell has to say that it showed the power menu, before the
+/// compositor suspends instead
+pub(crate) const POWER_MENU_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How long the power button is held down to be a long press, as in logind
 pub(crate) const LONG_PRESS: Duration = Duration::from_secs(5);
 
@@ -105,18 +109,24 @@ impl LidClose {
     }
 }
 
+/// What a key does
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// Asks logind
+    Logind(Request),
+    /// Asks the shell to show the power choices
+    PowerMenu,
+}
+
 /// What pressing the power button asks, which depends on whether holding it
 /// down does something else
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PowerPress {
     /// Act now, if there is anything to do
-    Now(Option<Request>),
+    Now(Option<Act>),
     /// Do `long` if the button is still down after [`LONG_PRESS`], and
     /// `short` if it is released before
-    Wait {
-        short: Option<Request>,
-        long: Request,
-    },
+    Wait { short: Option<Act>, long: Request },
 }
 
 /// What the keys and the lid do. The default is the one of the schema.
@@ -168,18 +178,17 @@ impl Policy {
         }
     }
 
-    /// What a key asks of logind. Suspend and hibernate keys do what they say.
-    pub(crate) fn key(&self, key: PowerKey) -> Option<Request> {
+    /// What a key does. Suspend and hibernate keys do what they say.
+    pub(crate) fn key(&self, key: PowerKey) -> Option<Act> {
+        let logind = |action| Some(Act::Logind(Request::Power(action)));
         match key {
-            PowerKey::Suspend => Some(Request::Power(Action::Suspend)),
-            PowerKey::Hibernate => Some(Request::Power(Action::Hibernate)),
+            PowerKey::Suspend => logind(Action::Suspend),
+            PowerKey::Hibernate => logind(Action::Hibernate),
             PowerKey::Power => match self.power_button {
-                // The shell cannot be asked to show its power choices yet
-                PowerButton::Interactive | PowerButton::Suspend => {
-                    Some(Request::Power(Action::Suspend))
-                }
-                PowerButton::Hibernate => Some(Request::Power(Action::Hibernate)),
-                PowerButton::PowerOff => Some(Request::Power(Action::PowerOff)),
+                PowerButton::Interactive => Some(Act::PowerMenu),
+                PowerButton::Suspend => logind(Action::Suspend),
+                PowerButton::Hibernate => logind(Action::Hibernate),
+                PowerButton::PowerOff => logind(Action::PowerOff),
                 PowerButton::Nothing => None,
             },
         }
@@ -190,7 +199,7 @@ impl Policy {
     pub(crate) fn power_pressed(&self) -> PowerPress {
         let short = self.key(PowerKey::Power);
         match self.power_long_press.request() {
-            Some(long) if Some(long) != short => PowerPress::Wait { short, long },
+            Some(long) if short != Some(Act::Logind(long)) => PowerPress::Wait { short, long },
             _ => PowerPress::Now(short),
         }
     }
@@ -281,6 +290,8 @@ mod tests {
 
     const SUSPEND: Option<Request> = Some(Request::Power(Action::Suspend));
     const HIBERNATE: Option<Request> = Some(Request::Power(Action::Hibernate));
+    const SUSPENDS: Option<Act> = Some(Act::Logind(Request::Power(Action::Suspend)));
+    const HIBERNATES: Option<Act> = Some(Act::Logind(Request::Power(Action::Hibernate)));
 
     fn engine() -> (SettingsEngine, Arc<MemoryBackend>) {
         // The schema as installed
@@ -345,8 +356,8 @@ mod tests {
                 power_button,
                 ..Policy::default()
             };
-            assert_eq!(policy.key(PowerKey::Suspend), SUSPEND);
-            assert_eq!(policy.key(PowerKey::Hibernate), HIBERNATE);
+            assert_eq!(policy.key(PowerKey::Suspend), SUSPENDS);
+            assert_eq!(policy.key(PowerKey::Hibernate), HIBERNATES);
         }
     }
 
@@ -359,15 +370,14 @@ mod tests {
             }
             .key(PowerKey::Power)
         };
-        assert_eq!(key(PowerButton::Suspend), SUSPEND);
-        assert_eq!(key(PowerButton::Hibernate), HIBERNATE);
+        assert_eq!(key(PowerButton::Suspend), SUSPENDS);
+        assert_eq!(key(PowerButton::Hibernate), HIBERNATES);
         assert_eq!(
             key(PowerButton::PowerOff),
-            Some(Request::Power(Action::PowerOff))
+            Some(Act::Logind(Request::Power(Action::PowerOff)))
         );
         assert_eq!(key(PowerButton::Nothing), None);
-        // Until the shell can be asked
-        assert_eq!(key(PowerButton::Interactive), SUSPEND);
+        assert_eq!(key(PowerButton::Interactive), Some(Act::PowerMenu));
     }
 
     #[test]
@@ -377,12 +387,15 @@ mod tests {
             power_long_press,
             ..Policy::default()
         };
-        // The default, which suspends until the shell can be asked
-        assert_eq!(Policy::default().power_pressed(), PowerPress::Now(SUSPEND));
+        // The default
+        assert_eq!(
+            Policy::default().power_pressed(),
+            PowerPress::Now(Some(Act::PowerMenu))
+        );
         assert_eq!(
             with(PowerButton::Suspend, LongPress::PowerOff).power_pressed(),
             PowerPress::Wait {
-                short: SUSPEND,
+                short: SUSPENDS,
                 long: Request::Power(Action::PowerOff),
             }
         );
@@ -397,16 +410,19 @@ mod tests {
         // The same thing either way is no reason to wait
         assert_eq!(
             with(PowerButton::Hibernate, LongPress::Hibernate).power_pressed(),
-            PowerPress::Now(HIBERNATE)
+            PowerPress::Now(HIBERNATES)
         );
-        // Interactive suspends for now, so holding it down to suspend is the same
+        // The menu is not what a long press does
         assert_eq!(
             with(PowerButton::Interactive, LongPress::Suspend).power_pressed(),
-            PowerPress::Now(SUSPEND)
+            PowerPress::Wait {
+                short: Some(Act::PowerMenu),
+                long: Request::Power(Action::Suspend),
+            }
         );
         assert_eq!(
             with(PowerButton::PowerOff, LongPress::Nothing).power_pressed(),
-            PowerPress::Now(Some(Request::Power(Action::PowerOff)))
+            PowerPress::Now(Some(Act::Logind(Request::Power(Action::PowerOff))))
         );
     }
 

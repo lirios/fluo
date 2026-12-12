@@ -79,6 +79,12 @@ impl Shell {
         self.display
             .insert_client(server, Arc::new(ClientState::shell()))?;
         let fd = client.as_raw_fd();
+        // The link to the compositor is a connection of its own, which Qt
+        // knows nothing about: see docs/architecture/shell-link.md
+        let (link_server, link_client) = UnixStream::pair()?;
+        self.display
+            .insert_client(link_server, Arc::new(ClientState::shell()))?;
+        let link_fd = link_client.as_raw_fd();
         let mut command = Command::new("quickshell");
         command
             .arg("-p")
@@ -87,6 +93,8 @@ impl Shell {
             .env("FLUO_COMPOSITOR_PID", std::process::id().to_string())
             // Connect to the private socket instead of the public one
             .env("WAYLAND_SOCKET", fd.to_string())
+            // The private connection for fluo_shell_v1, which applications must not inherit
+            .env("FLUO_SHELL_SOCKET", link_fd.to_string())
             // Apps launched by the shell inherit this and must connect to Fluo, not the parent session
             .env("WAYLAND_DISPLAY", &self.socket_name)
             // Set the session type to Wayland so that applications know where they are running
@@ -103,7 +111,11 @@ impl Shell {
         // SAFETY: only async-signal-safe fcntl runs between fork and exec
         unsafe {
             command.pre_exec(move || {
-                fcntl_setfd(BorrowedFd::borrow_raw(fd), FdFlags::empty()).map_err(io::Error::from)
+                for fd in [fd, link_fd] {
+                    fcntl_setfd(BorrowedFd::borrow_raw(fd), FdFlags::empty())
+                        .map_err(io::Error::from)?;
+                }
+                Ok(())
             });
         }
         let child = command.spawn()?;

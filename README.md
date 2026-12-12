@@ -185,11 +185,14 @@ it handles screens, frames and console switches.
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
 | `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |
+| `crates/shell-protocol/` | Rust bindings of `fluo_shell_v1`, the private protocol between the compositor and the shell (`protocols/`). |
+| `crates/shell-client/` | Rust library for the shell's side of that protocol: what the compositor asks of the shell, such as showing the power menu. |
 | `crates/accounts/` | Rust library for AccountsService: the user accounts of the system, and changing them. |
 | `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
+| `protocols/` | Wayland protocols private to Fluo. |
 | `shell/` | Quickshell QML shell. |
-| `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService` and `Fluo.Session`. |
+| `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService`, `Fluo.Session` and `Fluo.Compositor`. |
 | `tests/` | Tests for the QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |

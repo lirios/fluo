@@ -992,6 +992,8 @@ dependencies = [
  "drm-ffi",
  "fluo-backlight",
  "fluo-logind",
+ "fluo-shell-client",
+ "fluo-shell-protocol",
  "pango",
  "pangocairo",
  "rustix 1.1.6",
@@ -1003,6 +1005,16 @@ dependencies = [
  "wayland-protocols-wlr",
  "xcursor",
  "zbus",
+]
+
+[[package]]
+name = "fluo-compositor-qml"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "fluo-shell-client",
 ]
 
 [[package]]
@@ -1091,6 +1103,26 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-session-client",
+]
+
+[[package]]
+name = "fluo-shell-client"
+version = "0.1.0"
+dependencies = [
+ "fluo-shell-protocol",
+ "rustix 1.1.6",
+ "wayland-client",
+ "wayland-server",
+]
+
+[[package]]
+name = "fluo-shell-protocol"
+version = "0.1.0"
+dependencies = [
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

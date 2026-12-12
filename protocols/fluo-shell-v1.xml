@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+SPDX-License-Identifier: CC0-1.0
+-->
+<protocol name="fluo_shell_v1">
+  <copyright>
+    Copyright 2026 Pier Luigi Fiorini
+  </copyright>
+
+  <description summary="the private link between the compositor and the shell">
+    This protocol is private to Fluo. It is not stable, and the compositor and
+    the shell are always installed together, so it changes without a new
+    version number.
+
+    The compositor only announces fluo_shell_v1 to the shell, and nobody else
+    can bind it. It lets the compositor ask the shell for the user interface
+    that only the shell has, such as the power choices that the power button
+    shows.
+
+    Every question has a serial that the shell answers. The compositor does
+    not wait for ever for the shell to answer: a shell that does not, because
+    it is not running yet, because it hangs or because it crashed, must never
+    make a key press do nothing, so the compositor does what it would without
+    a shell.
+  </description>
+
+  <interface name="fluo_shell_v1" version="1">
+    <description summary="the shell's link to the compositor">
+      The shell binds it once for as long as it runs. When it binds it more
+      than once, the compositor asks the latest.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the link">
+        The compositor goes back to what it does without a shell.
+      </description>
+    </request>
+
+    <event name="power_menu">
+      <description summary="show the power choices">
+        The power button was pressed, and it is set to ask. The shell shows
+        its power choices, such as suspending, restarting and powering off,
+        and tells the compositor with power_menu_shown. Choosing is the
+        shell's business: it does what the user chose by itself.
+
+        The compositor does not send it while the session is locked.
+      </description>
+      <arg name="serial" type="uint" summary="the serial to answer with"/>
+    </event>
+
+    <request name="power_menu_shown">
+      <description summary="the power choices are shown">
+        The shell got power_menu and handled it. Without this, the compositor
+        suspends instead after a short while.
+      </description>
+      <arg name="serial" type="uint" summary="the serial of power_menu"/>
+    </request>
+  </interface>
+</protocol>

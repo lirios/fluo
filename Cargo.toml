@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 
 [workspace]
-members = ["bin/compositor", "bin/session", "bin/portal", "crates/xdg", "crates/logind", "crates/accounts", "crates/backlight", "crates/power", "crates/session-client", "imports/accounts", "imports/brightness", "imports/computer", "imports/session", "tests"]
+members = ["bin/compositor", "bin/session", "bin/portal", "crates/xdg", "crates/logind", "crates/accounts", "crates/backlight", "crates/power", "crates/session-client", "crates/shell-client", "crates/shell-protocol", "imports/accounts", "imports/brightness", "imports/compositor", "imports/computer", "imports/session", "tests"]
 resolver = "3"
 
 [workspace.package]

@@ -24,6 +24,11 @@ fluo_add_rust_qml_module(fluobrightnessserviceplugin
     ARCHIVE_DIR "${cargo_bin_dir}"
     EXPORT_DIR "${cargo_target_dir}/cxxqt"
 )
+fluo_add_rust_qml_module(fluocompositorplugin
+    URI Fluo.Compositor
+    ARCHIVE_DIR "${cargo_bin_dir}"
+    EXPORT_DIR "${cargo_target_dir}/cxxqt"
+)
 fluo_add_rust_qml_module(fluocomputerserviceplugin
     URI Fluo.Services.Computer
     ARCHIVE_DIR "${cargo_bin_dir}"

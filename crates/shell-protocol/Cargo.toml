@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-shell-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+client = ["dep:wayland-client"]
+server = ["dep:wayland-server"]
+
+[dependencies]
+wayland-backend = "0.3"
+wayland-client = { version = "0.31", optional = true }
+wayland-scanner = "0.31"
+wayland-server = { version = "0.31", optional = true }

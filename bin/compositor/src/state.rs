@@ -26,7 +26,7 @@ use smithay::{
 };
 
 use crate::{
-    handlers::{SessionLock, WlrForeignToplevelState, lock_manager},
+    handlers::{SessionLock, ShellLink, WlrForeignToplevelState, lock_manager},
     input::{BackendRequest, PointerState, Switcher},
     window::Window,
 };
@@ -40,6 +40,8 @@ pub(crate) struct Aurora {
     pub(crate) wlr_foreign_toplevel: WlrForeignToplevelState,
     pub(crate) data_device: DataDeviceState,
     pub(crate) session_lock: SessionLockManagerState,
+    /// What the shell asks of the compositor, and the other way round.
+    pub(crate) shell_link: ShellLink,
     pub(crate) shm: ShmState,
     /// Its global is created by the backend, which knows the renderer.
     pub(crate) dmabuf: DmabufState,
@@ -89,6 +91,7 @@ impl Aurora {
             wlr_foreign_toplevel: WlrForeignToplevelState::new(display),
             data_device: DataDeviceState::new::<Self>(display),
             session_lock: lock_manager(display),
+            shell_link: ShellLink::new(display),
             shm: ShmState::new::<Self>(display, vec![]),
             dmabuf: DmabufState::new(),
             dmabuf_imports: Vec::new(),

@@ -18,6 +18,7 @@ use fluo_backlight::{SYSFS_BACKLIGHT, devices, preferred};
 use fluo_logind::{
     brightness::Writer,
     controller::{Event as Logind, PauseKind, device_numbers},
+    power::Action,
 };
 use rustix::fs::OFlags;
 use smithay::{
@@ -62,7 +63,7 @@ use crate::{
     cursor::Cursors,
     input::{BackendRequest, PowerKey},
     logind::{self, Outcome, Request},
-    power::{self, Policy, PowerPress, Settings},
+    power::{self, Act, Policy, PowerPress, Settings},
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
@@ -98,7 +99,7 @@ struct HeldPowerKey {
     /// Ends the wait, and does that
     timer: RegistrationToken,
     /// What releasing it before does
-    short: Option<Request>,
+    short: Option<Act>,
 }
 
 /// The screen Fluo drives.
@@ -470,11 +471,9 @@ impl Tty {
                 }
             }
             // Without the inhibitors, logind acts on the keys itself
-            BackendRequest::PowerKey(PowerKey::Power) => self.power_pressed(),
-            BackendRequest::PowerKey(key) => {
-                self.perform(self.policy.key(key));
-            }
-            BackendRequest::PowerKeyReleased(PowerKey::Power) => self.power_released(),
+            BackendRequest::PowerKey(PowerKey::Power) => self.power_pressed(aurora),
+            BackendRequest::PowerKey(key) => self.act(aurora, self.policy.key(key)),
+            BackendRequest::PowerKeyReleased(PowerKey::Power) => self.power_released(aurora),
             BackendRequest::PowerKeyReleased(_) => {}
             BackendRequest::Lid { closed } => {
                 self.lid_closed = closed;
@@ -513,14 +512,51 @@ impl Tty {
         }
     }
 
+    /// Does what a key does.
+    fn act(&mut self, aurora: &mut Aurora, act: Option<Act>) {
+        match act {
+            Some(Act::Logind(request)) => self.perform(Some(request)),
+            Some(Act::PowerMenu) => self.show_power_menu(aurora),
+            None => {}
+        }
+    }
+
+    /// Asks the shell to show the power choices. A key press must always do
+    /// something, so without a shell that does, the system suspends.
+    fn show_power_menu(&mut self, aurora: &mut Aurora) {
+        if self.power.is_none() {
+            return;
+        }
+        let Some(serial) = aurora.show_power_menu() else {
+            println!("The shell cannot show the power menu: suspending");
+            self.perform(Some(Request::Power(Action::Suspend)));
+            return;
+        };
+        let wait = self.handle.insert_source(
+            Timer::from_duration(power::POWER_MENU_TIMEOUT),
+            move |_, _, runtime| {
+                if runtime.aurora.power_menu_pending(serial) {
+                    eprintln!("The shell did not show the power menu: suspending");
+                    runtime
+                        .backend
+                        .perform(Some(Request::Power(Action::Suspend)));
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(error) = wait {
+            eprintln!("Could not wait for the shell to show the power menu: {error}");
+        }
+    }
+
     /// The power button went down: it acts, or waits to see for how long.
-    fn power_pressed(&mut self) {
+    fn power_pressed(&mut self, aurora: &mut Aurora) {
         if self.power.is_none() {
             return;
         }
         let (short, long) = match self.policy.power_pressed() {
-            PowerPress::Now(request) => {
-                self.perform(request);
+            PowerPress::Now(act) => {
+                self.act(aurora, act);
                 return;
             }
             PowerPress::Wait { short, long } => (short, long),
@@ -540,20 +576,20 @@ impl Tty {
             Ok(timer) => self.power_key = Some(HeldPowerKey { timer, short }),
             Err(error) => {
                 eprintln!("Could not wait for a long press of the power button: {error}");
-                self.perform(short);
+                self.act(aurora, short);
             }
         }
     }
 
     /// The power button came up: a short press, unless it was held long
     /// enough already.
-    fn power_released(&mut self) {
+    fn power_released(&mut self, aurora: &mut Aurora) {
         let short = self.release_power_key();
-        self.perform(short);
+        self.act(aurora, short);
     }
 
     /// Stops waiting for a long press, and tells what a short one does.
-    fn release_power_key(&mut self) -> Option<Request> {
+    fn release_power_key(&mut self) -> Option<Act> {
         let held = self.power_key.take()?;
         self.handle.remove(held.timer);
         held.short

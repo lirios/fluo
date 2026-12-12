@@ -8,6 +8,7 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
+use fluo_shell_protocol::client::fluo_shell_v1::{self, FluoShellV1};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
@@ -78,6 +79,8 @@ pub(super) struct Recorded {
     /// Size of the latest lock surface configure.
     pub(super) lock_size: (u32, u32),
     pub(super) synced: bool,
+    /// The serials of the power menus the compositor asked for.
+    pub(super) power_menus: Vec<u32>,
 }
 
 pub(super) struct Surface {
@@ -124,6 +127,8 @@ struct Globals {
     output: wl_output::WlOutput,
     /// Only offered to the shell.
     lock_manager: Option<ExtSessionLockManagerV1>,
+    /// Only offered to the shell.
+    shell_link: Option<FluoShellV1>,
 }
 
 impl Client {
@@ -155,6 +160,7 @@ impl Client {
             layer_shell: list.bind(&qh, 1..=4, ()).unwrap(),
             output: list.bind(&qh, 1..=4, ()).unwrap(),
             lock_manager: list.bind(&qh, 1..=1, ()).ok(),
+            shell_link: list.bind(&qh, 1..=1, ()).ok(),
         });
         self.queue = Some(queue);
         self.list = Some(list);
@@ -199,6 +205,20 @@ impl Client {
         );
         pool.destroy();
         buffer
+    }
+
+    pub(super) fn has_shell_link(&self) -> bool {
+        self.globals().shell_link.is_some()
+    }
+
+    /// Tell the compositor that the power menu of `serial` is shown.
+    pub(super) fn power_menu_shown(&self, serial: u32) {
+        self.globals()
+            .shell_link
+            .as_ref()
+            .unwrap()
+            .power_menu_shown(serial);
+        self.connection.flush().unwrap();
     }
 
     pub(super) fn can_lock(&self) -> bool {
@@ -327,6 +347,21 @@ impl Client {
         layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
         surface.commit();
         layer
+    }
+}
+
+impl Dispatch<FluoShellV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &FluoShellV1,
+        event: fluo_shell_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let fluo_shell_v1::Event::PowerMenu { serial } = event {
+            state.power_menus.push(serial);
+        }
     }
 }
 

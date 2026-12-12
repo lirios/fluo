@@ -7,11 +7,13 @@ pub(crate) mod dmabuf;
 mod foreign_toplevel_list;
 mod layer_shell;
 mod session_lock;
+mod shell_link;
 mod wlr_foreign_toplevel;
 mod xdg_shell;
 
 pub(crate) use compositor::ClientState;
 pub(crate) use session_lock::{SessionLock, lock_manager};
+pub(crate) use shell_link::ShellLink;
 pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;
 
 use smithay::{

@@ -265,3 +265,115 @@ fn unlocking_the_way_qt_does_keeps_the_client_connected() {
     assert!(harness.client.connection.protocol_error().is_none());
     assert!(!harness.aurora.is_locked());
 }
+
+#[test]
+fn only_the_shell_can_bind_the_link() {
+    assert!(Harness::shell().client.has_shell_link());
+    assert!(!Harness::new().client.has_shell_link());
+}
+
+#[test]
+fn the_shell_is_asked_to_show_the_power_menu_until_it_says_so() {
+    let mut harness = Harness::shell();
+    let serial = harness.aurora.show_power_menu().unwrap();
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.power_menus, [serial]);
+    assert!(harness.aurora.power_menu_pending(serial));
+
+    harness.client.power_menu_shown(serial);
+    harness.roundtrip();
+    assert!(!harness.aurora.power_menu_pending(serial));
+    // The next one is another
+    let next = harness.aurora.show_power_menu().unwrap();
+    assert_ne!(next, serial);
+    assert!(harness.aurora.power_menu_pending(next));
+    // An answer to the one before does not count for it
+    harness.client.power_menu_shown(serial);
+    harness.roundtrip();
+    assert!(harness.aurora.power_menu_pending(next));
+}
+
+#[test]
+fn nobody_shows_the_power_menu_on_the_lock_screen_or_without_a_shell() {
+    // Applications do not get the link, so nothing is there to ask
+    let mut harness = Harness::new();
+    assert_eq!(harness.aurora.show_power_menu(), None);
+
+    let mut harness = Harness::shell();
+    let (_lock, _surface, _role) = lock(&mut harness);
+    assert!(harness.aurora.is_locked());
+    assert_eq!(harness.aurora.show_power_menu(), None);
+    harness.roundtrip();
+    assert!(harness.client.recorded.power_menus.is_empty());
+}
+
+#[test]
+fn a_shell_that_went_away_is_not_asked() {
+    let mut harness = Harness::shell();
+    assert!(harness.aurora.show_power_menu().is_some());
+    // The shell restarts: its link goes with its connection
+    harness.connect(ClientState::default());
+    harness.roundtrip();
+    assert_eq!(harness.aurora.show_power_menu(), None);
+}
+
+#[test]
+fn the_latest_shell_is_asked() {
+    let mut harness = Harness::shell();
+    harness.connect(ClientState::shell());
+    let serial = harness.aurora.show_power_menu().unwrap();
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.power_menus, [serial]);
+}
+
+#[test]
+fn the_library_of_the_shell_talks_to_the_compositor() {
+    use std::{sync::mpsc, time::Duration};
+
+    use fluo_shell_client::{Event, Link};
+
+    let mut harness = Harness::new();
+    let (server, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+    harness
+        .display
+        .handle()
+        .insert_client(server, std::sync::Arc::new(ClientState::shell()))
+        .unwrap();
+    let (events, heard) = mpsc::channel();
+    // Connecting waits for the compositor, which must run meanwhile
+    let connecting = std::thread::spawn(move || {
+        Link::connect(socket, move |event| events.send(event).is_ok()).unwrap()
+    });
+    while !connecting.is_finished() {
+        harness.serve();
+        std::thread::yield_now();
+    }
+    let link = connecting.join().unwrap();
+
+    // The bind may still be on its way
+    let start = std::time::Instant::now();
+    let serial = loop {
+        harness.serve();
+        if let Some(serial) = harness.aurora.show_power_menu() {
+            break serial;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "no link");
+        std::thread::yield_now();
+    };
+    let event = loop {
+        harness.serve();
+        match heard.recv_timeout(Duration::from_millis(10)) {
+            Ok(event) => break event,
+            Err(_) => assert!(start.elapsed() < Duration::from_secs(5), "no event"),
+        }
+    };
+    assert_eq!(event, Event::PowerMenu { serial });
+    assert!(harness.aurora.power_menu_pending(serial));
+
+    link.power_menu_shown(serial);
+    while harness.aurora.power_menu_pending(serial) {
+        harness.serve();
+        assert!(start.elapsed() < Duration::from_secs(5), "no answer");
+        std::thread::yield_now();
+    }
+}

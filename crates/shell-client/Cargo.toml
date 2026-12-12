@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-shell-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fluo-shell-protocol = { path = "../shell-protocol", features = ["client"] }
+rustix = { version = "1", features = ["fs", "net"] }
+wayland-client = "0.31"
+
+[dev-dependencies]
+fluo-shell-protocol = { path = "../shell-protocol", features = ["client", "server"] }
+wayland-server = "0.31"
