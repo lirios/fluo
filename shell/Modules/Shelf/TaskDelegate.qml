@@ -24,8 +24,6 @@ ShelfDelegate {
     readonly property DesktopEntry entry: TaskTracker.entryOfApplication(modelData, toplevels, DesktopEntries.applications.values, name => DesktopEntries.heuristicLookup(name))
     readonly property bool running: toplevels.length > 0
     readonly property bool active: toplevels.some(t => t.activated)
-    // Running with every window minimized
-    readonly property bool minimized: running && toplevels.every(t => t.minimized)
     // Undefined when the settings schema is not installed
     readonly property var pinnedApps: ShelfSettings.pinnedApps ?? []
     readonly property bool pinned: !!entry && pinnedApps.includes(entry.id)
@@ -36,6 +34,9 @@ ShelfDelegate {
     // Set when the shelf launches the application, until its first window
     // appears or the launch times out
     property bool starting: false
+
+    // Maximum number of running indicator dots, one per window
+    readonly property int maxWindowDots: 4
 
     // Set by a press, to keep the tooltip hidden until the pointer leaves
     property bool toolTipDismissed: false
@@ -147,33 +148,40 @@ ShelfDelegate {
             asynchronous: true
         }
 
-        // Running indicator; changes color when the app has focus and shrinks
-        // to a dot when all of its windows are minimized
-        Rectangle {
+        // Running indicator: one dot per window, up to maxWindowDots. The dot
+        // of the focused window is highlighted and minimized windows are dimmed.
+        Row {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 1
-            width: delegate.minimized ? height : parent.width / 2
-            height: 4
-            radius: 2
-            color: delegate.active ? MD.Style.onSurfaceColor : MD.Style.onSurfaceVariantColor
-            opacity: delegate.running ? 1 : 0
+            spacing: 3
 
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: MD.Tokens.motion.duration.medium1
-                }
-            }
+            Repeater {
+                model: Math.min(delegate.toplevels.length, delegate.maxWindowDots)
 
-            Behavior on width {
-                NumberAnimation {
-                    duration: MD.Tokens.motion.duration.medium1
-                }
-            }
+                Rectangle {
+                    id: dot
 
-            Behavior on color {
-                ColorAnimation {
-                    duration: MD.Tokens.motion.duration.medium1
+                    required property int index
+                    readonly property var toplevel: delegate.toplevels[index]
+
+                    width: 4
+                    height: 4
+                    radius: 2
+                    color: dot.toplevel?.activated ? MD.Style.onSurfaceColor : MD.Style.onSurfaceVariantColor
+                    opacity: dot.toplevel?.minimized ? 0.5 : 1
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: MD.Tokens.motion.duration.medium1
+                        }
+                    }
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: MD.Tokens.motion.duration.medium1
+                        }
+                    }
                 }
             }
         }
