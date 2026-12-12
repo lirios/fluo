@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The `Dialogs` QML singleton.
+
+// For the signal of a request, which cxx-qt does not let carry the attribute
+#![allow(clippy::too_many_arguments)]
+
+use core::pin::Pin;
+
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
+use fluo_dialogs::{AccessRequest, Choice, Event, Service};
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+    }
+
+    extern "RustQt" {
+        /// The dialogs that the portal asks the shell for. They come one at a
+        /// time, each with a ticket to answer it with.
+        ///
+        /// Every text of a request may come from an application, so it must
+        /// be shown as plain text.
+        #[qobject]
+        #[qml_element]
+        #[qml_singleton]
+        // Whether the portal can reach the shell
+        #[qproperty(bool, available, READ, NOTIFY, FINAL)]
+        type Dialogs = super::DialogsRust;
+
+        /// Ask the user to allow or deny something. `deny_label`,
+        /// `grant_label` and `icon` may be empty.
+        ///
+        /// Each of `choices` has an `id`, a `label`, `options` with an `id`
+        /// and a `label` each, and the `selected` value. Without options it
+        /// is a yes or no choice, selected as `true` or `false`.
+        #[qsignal]
+        #[cxx_name = "accessRequested"]
+        fn access_requested(
+            self: Pin<&mut Dialogs>,
+            ticket: u32,
+            app_id: QString,
+            title: QString,
+            subtitle: QString,
+            body: QString,
+            deny_label: QString,
+            grant_label: QString,
+            icon: QString,
+            choices: QList_QVariant,
+        );
+
+        /// The request needs no answer any more: take its dialog down
+        #[qsignal]
+        #[cxx_name = "requestClosed"]
+        fn request_closed(self: Pin<&mut Dialogs>, ticket: u32);
+
+        /// The user allows it, with the selected value of each choice, in
+        /// their order
+        #[qinvokable]
+        fn grant(self: Pin<&mut Dialogs>, ticket: u32, selected: &QStringList);
+
+        /// The user refuses
+        #[qinvokable]
+        fn deny(self: Pin<&mut Dialogs>, ticket: u32);
+    }
+
+    impl cxx_qt::Initialize for Dialogs {}
+    impl cxx_qt::Threading for Dialogs {}
+}
+
+#[derive(Default)]
+pub struct DialogsRust {
+    available: bool,
+    service: Option<Service>,
+}
+
+impl cxx_qt::Initialize for qobject::Dialogs {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let thread = self.qt_thread();
+        // The service reports from other threads, and stops once this object
+        // is gone
+        let service = Service::start(move |event| {
+            // Only fails when this object is gone, and the service with it
+            let _ = thread.queue(move |dialogs| dialogs.apply(event));
+        });
+        self.as_mut().rust_mut().service = Some(service);
+    }
+}
+
+impl qobject::Dialogs {
+    fn grant(self: Pin<&mut Self>, ticket: u32, selected: &QStringList) {
+        let selected: Vec<String> = selected.iter().map(ToString::to_string).collect();
+        if let Some(service) = &self.rust().service {
+            service.grant(ticket, &selected);
+        }
+    }
+
+    fn deny(self: Pin<&mut Self>, ticket: u32) {
+        if let Some(service) = &self.rust().service {
+            service.deny(ticket);
+        }
+    }
+
+    /// Takes what the service says, on the Qt thread
+    fn apply(mut self: Pin<&mut Self>, event: Event) {
+        match event {
+            Event::Serving => {
+                self.as_mut().rust_mut().available = true;
+                self.available_changed();
+            }
+            Event::Access { ticket, request } => self.access(ticket, &request),
+            Event::Closed { ticket } => self.request_closed(ticket),
+        }
+    }
+
+    fn access(self: Pin<&mut Self>, ticket: u32, request: &AccessRequest) {
+        self.access_requested(
+            ticket,
+            QString::from(&request.app_id),
+            QString::from(&request.title),
+            QString::from(&request.subtitle),
+            QString::from(&request.body),
+            QString::from(&request.deny_label),
+            QString::from(&request.grant_label),
+            QString::from(&request.icon),
+            list(request.choices.iter().map(choice)),
+        );
+    }
+}
+
+/// A choice as a JavaScript object
+fn choice(choice: &Choice) -> QVariant {
+    let options = choice
+        .options
+        .iter()
+        .map(|(id, label)| object([("id", text(id)), ("label", text(label))]));
+    object([
+        ("id", text(&choice.id)),
+        ("label", text(&choice.label)),
+        ("options", QVariant::from(&list(options))),
+        ("selected", text(&choice.selected)),
+    ])
+}
+
+fn text(value: &str) -> QVariant {
+    QVariant::from(&QString::from(value))
+}
+
+fn list(items: impl Iterator<Item = QVariant>) -> QList<QVariant> {
+    let mut list = QList::default();
+    for item in items {
+        list.append(item);
+    }
+    list
+}
+
+fn object<const N: usize>(fields: [(&str, QVariant); N]) -> QVariant {
+    let mut map = QMap::<QMapPair_QString_QVariant>::default();
+    for (key, value) in fields {
+        map.insert(QString::from(key), value);
+    }
+    QVariant::from(&map)
+}

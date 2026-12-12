@@ -34,6 +34,11 @@ fluo_add_rust_qml_module(fluocomputerserviceplugin
     ARCHIVE_DIR "${cargo_bin_dir}"
     EXPORT_DIR "${cargo_target_dir}/cxxqt"
 )
+fluo_add_rust_qml_module(fluodialogsplugin
+    URI Fluo.Dialogs
+    ARCHIVE_DIR "${cargo_bin_dir}"
+    EXPORT_DIR "${cargo_target_dir}/cxxqt"
+)
 fluo_add_rust_qml_module(fluosessionplugin
     URI Fluo.Session
     ARCHIVE_DIR "${cargo_bin_dir}"
@@ -51,8 +56,10 @@ endif()
 
 # Cargo handles incremental builds for the Rust workspace.
 add_custom_target(fluo-rust ALL
-    # cxx-qt finds Qt through qmake
+    # cxx-qt finds Qt through qmake. The shell only takes calls for dialogs
+    # from the portal where bin/ installs it.
     COMMAND "${CMAKE_COMMAND}" -E env "QMAKE=$<TARGET_FILE:Qt6::qmake>"
+        "FLUO_PORTAL_PATH=${CMAKE_INSTALL_FULL_LIBEXECDIR}/xdg-desktop-portal-fluo"
         "${CARGO_EXECUTABLE}" build ${cargo_locked} --workspace
         --target-dir "${cargo_target_dir}"
         --profile "${cargo_profile}"

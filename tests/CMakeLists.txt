@@ -12,8 +12,11 @@ endif()
 
 # fluo_add_qml_test(<name>) adds the test <name>.rs
 function(fluo_add_qml_test name)
+    # FLUO_PORTAL_PATH is what the build of the modules was given, so that Cargo
+    # does not build fluo-dialogs again
     add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" -E env
         "QMAKE=$<TARGET_FILE:Qt6::qmake>"
+        "FLUO_PORTAL_PATH=${CMAKE_INSTALL_FULL_LIBEXECDIR}/xdg-desktop-portal-fluo"
         "FLUO_QML_DIR=${PROJECT_BINARY_DIR}/qml"
         "${CARGO_EXECUTABLE}" test ${cargo_locked} --package fluo-qml-tests --test ${name}
         --target-dir "${PROJECT_BINARY_DIR}/cargo"
@@ -26,4 +29,5 @@ fluo_add_qml_test(accounts)
 fluo_add_qml_test(brightness)
 fluo_add_qml_test(compositor)
 fluo_add_qml_test(computer)
+fluo_add_qml_test(dialogs)
 fluo_add_qml_test(session)
