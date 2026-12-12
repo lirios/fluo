@@ -6,6 +6,7 @@ path = [
     ".codex/**",
     ".devcontainer/**",
     ".gitignore",
+    ".gitmodules",
     ".vscode/**",
     "Cargo.lock",
     "CMakeLists.txt",
