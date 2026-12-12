@@ -9,29 +9,46 @@ project(Fluo
     LANGUAGES C CXX
 )
 
+## Add some paths to check for CMake modules:
+if(PROJECT_IS_TOP_LEVEL)
+    list(APPEND CMAKE_MODULE_PATH
+        "${CMAKE_CURRENT_LIST_DIR}/cmake-shared"
+    )
+endif()
+
 # -- Options ------------------------------------------------------------------
 
 ## Build tests option:
 option(FLUO_BUILD_TESTS "Build the QML module tests" ON)
 
+# -- Prefix -------------------------------------------------------------------
+
+## Configure installation paths for shell scripts:
+if(PROJECT_IS_TOP_LEVEL)
+    include(LiriPrefix)
+endif()
+
 # -- C++ ----------------------------------------------------------------------
 
-## Enable C++23:
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+## C++ standard and compiler settings:
+include(LiriSetup)
 
-## Position independent code:
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+## Treat warnings as errors:
+add_compile_options(-Wall -Wextra -Werror)
 
 # -- Qt -----------------------------------------------------------------------
 
+## Find required packages: Qt6
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Qml)
 qt_standard_project_setup(REQUIRES 6.8)
+
+## Enable Qt features:
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOMOC_PATH_PREFIX ON)
 
 # -- Includes -----------------------------------------------------------------
 
 include(CTest)
-include(cmake/LiriInstallDirs.cmake)
 
 # -- Subdirectories -----------------------------------------------------------
 

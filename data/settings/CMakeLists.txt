@@ -16,7 +16,9 @@ install(CODE "
     set(_prefix \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
     set(_compiler \"\${_prefix}/${CMAKE_INSTALL_BINDIR}/settei-compile-schemas\")
     if(NOT EXISTS \"\${_compiler}\")
-        find_program(_compiler settei-compile-schemas)
+        # A separate variable: find_program() skips one that is already set.
+        find_program(_system_compiler settei-compile-schemas)
+        set(_compiler \"\${_system_compiler}\")
     endif()
     if(_compiler)
         execute_process(COMMAND \"\${_compiler}\" --targetdir \"\${_prefix}/${_settei_schema_dir}\" \"\${_prefix}/${_settei_schema_dir}\"
