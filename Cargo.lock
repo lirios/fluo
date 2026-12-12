@@ -1029,6 +1029,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluo-dialogs"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "enumflags2",
+ "futures-util",
+ "serde",
+ "tempfile",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "fluo-logind"
 version = "0.1.0"
 dependencies = [

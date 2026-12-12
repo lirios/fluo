@@ -187,6 +187,7 @@ it handles screens, frames and console switches.
 | `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |
 | `crates/shell-protocol/` | Rust bindings of `fluo_shell_v1`, the private protocol between the compositor and the shell (`protocols/`). |
 | `crates/shell-client/` | Rust library for the shell's side of that protocol: what the compositor asks of the shell, such as showing the power menu. |
+| `crates/dialogs/` | Rust library for the dialogs the shell shows for the portal: the private D-Bus service and the portal's side of it. |
 | `crates/accounts/` | Rust library for AccountsService: the user accounts of the system, and changing them. |
 | `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-dialogs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-channel = "2"
+# For the flags of zbus's name requests
+enumflags2 = "0.7"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+# Version 5 like the portal
+zbus = "5"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+zbus = { version = "5", features = ["p2p"] }
