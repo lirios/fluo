@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <enum id="io.liri.fluo.PointerAccelProfile">
+    <value nick="default" value="0"/>
+    <value nick="flat" value="1"/>
+    <value nick="adaptive" value="2"/>
+  </enum>
+  <enum id="io.liri.fluo.SendEvents">
+    <value nick="enabled" value="0"/>
+    <value nick="disabled" value="1"/>
+    <value nick="disabled-on-external-mouse" value="2"/>
+  </enum>
+  <enum id="io.liri.fluo.TapButtonMap">
+    <value nick="default" value="0"/>
+    <value nick="left-right-middle" value="1"/>
+    <value nick="left-middle-right" value="2"/>
+  </enum>
+  <enum id="io.liri.fluo.TouchpadScrollMethod">
+    <value nick="default" value="0"/>
+    <value nick="two-finger" value="1"/>
+    <value nick="edge" value="2"/>
+    <value nick="none" value="3"/>
+  </enum>
+  <enum id="io.liri.fluo.TouchpadClickMethod">
+    <value nick="default" value="0"/>
+    <value nick="areas" value="1"/>
+    <value nick="fingers" value="2"/>
+  </enum>
+  <schema id="io.liri.fluo.peripherals.keyboard" path="/io/liri/fluo/peripherals/keyboard/">
+    <key name="repeat" type="bool">
+      <default>true</default>
+      <summary>Keyboard repeat</summary>
+      <description>
+        Whether a key held down repeats.
+      </description>
+    </key>
+    <key name="repeat-rate" type="uint">
+      <default>25</default>
+      <summary>Key repeat rate</summary>
+      <description>
+        How many times a second a key held down repeats.
+      </description>
+      <range min="1" max="200"/>
+    </key>
+    <key name="repeat-delay" type="uint">
+      <default>400</default>
+      <summary>Initial key repeat delay</summary>
+      <description>
+        How long a key is pressed before it starts to be repeated, in milliseconds.
+      </description>
+      <range min="1" max="10000"/>
+    </key>
+    <key name="model" type="string">
+      <default/>
+      <summary>Keyboard model</summary>
+      <description>
+        XKB model, such as "pc105".
+      </description>
+    </key>
+    <key name="layouts" type="stringlist">
+      <default/>
+      <summary>Keyboard layouts</summary>
+      <description>
+        XKB layouts, such as "us" and "it".
+      </description>
+    </key>
+    <key name="options" type="stringlist">
+      <default/>
+      <summary>Keyboard options</summary>
+      <description>
+        XKB options, such as "grp:alt_shift_toggle" to switch between layouts.
+      </description>
+    </key>
+    <key name="rules" type="stringlist">
+      <default/>
+      <summary>Keyboard rules</summary>
+      <description>
+        XKB rules. Only the first one is used.
+      </description>
+    </key>
+    <key name="variants" type="stringlist">
+      <default/>
+      <summary>Keyboard variants</summary>
+      <description>
+        XKB variants, one for each layout, in the same order. An empty one is
+        the standard variant.
+      </description>
+    </key>
+  </schema>
+  <schema id="io.liri.fluo.peripherals.mouse" path="/io/liri/fluo/peripherals/mouse/">
+    <key name="speed" type="double">
+      <default>0</default>
+      <summary>Mouse speed</summary>
+      <description>
+        From -1, the slowest, to 1, the fastest. 0 is the default of the device.
+      </description>
+      <range min="-1" max="1"/>
+    </key>
+    <key name="accel-profile" enum="io.liri.fluo.PointerAccelProfile">
+      <default>default</default>
+      <summary>Acceleration profile</summary>
+      <description>
+        How the pointer speeds up. "default" is what the device prefers, "flat"
+        does not accelerate, and "adaptive" depends on how fast it moves.
+      </description>
+    </key>
+    <key name="natural-scroll" type="bool">
+      <default>false</default>
+      <summary>Natural scrolling</summary>
+      <description>
+        Whether the content follows the fingers or the wheel.
+      </description>
+    </key>
+    <key name="left-handed" type="bool">
+      <default>false</default>
+      <summary>Left-handed</summary>
+      <description>
+        Whether the left and right buttons are swapped.
+      </description>
+    </key>
+    <key name="middle-click-emulation" type="bool">
+      <default>false</default>
+      <summary>Middle click emulation</summary>
+      <description>
+        Whether pressing the left and right buttons at once is a middle click.
+      </description>
+    </key>
+  </schema>
+  <schema id="io.liri.fluo.peripherals.touchpad" path="/io/liri/fluo/peripherals/touchpad/">
+    <key name="speed" type="double">
+      <default>0</default>
+      <summary>Touchpad speed</summary>
+      <description>
+        From -1, the slowest, to 1, the fastest. 0 is the default of the device.
+      </description>
+      <range min="-1" max="1"/>
+    </key>
+    <key name="accel-profile" enum="io.liri.fluo.PointerAccelProfile">
+      <default>default</default>
+      <summary>Acceleration profile</summary>
+      <description>
+        How the pointer speeds up. "default" is what the device prefers, "flat"
+        does not accelerate, and "adaptive" depends on how fast it moves.
+      </description>
+    </key>
+    <key name="natural-scroll" type="bool">
+      <default>true</default>
+      <summary>Natural scrolling</summary>
+      <description>
+        Whether the content follows the fingers or the wheel.
+      </description>
+    </key>
+    <key name="left-handed" type="bool">
+      <default>false</default>
+      <summary>Left-handed</summary>
+      <description>
+        Whether the left and right buttons are swapped.
+      </description>
+    </key>
+    <key name="middle-click-emulation" type="bool">
+      <default>false</default>
+      <summary>Middle click emulation</summary>
+      <description>
+        Whether pressing the left and right buttons at once is a middle click.
+      </description>
+    </key>
+    <key name="send-events" enum="io.liri.fluo.SendEvents">
+      <default>enabled</default>
+      <summary>Touchpad use</summary>
+      <description>
+        Whether the touchpad works, or only while no mouse is plugged in.
+      </description>
+    </key>
+    <key name="tap-to-click" type="bool">
+      <default>true</default>
+      <summary>Tap to click</summary>
+      <description>
+        Whether tapping with one, two or three fingers clicks.
+      </description>
+    </key>
+    <key name="tap-button-map" enum="io.liri.fluo.TapButtonMap">
+      <default>default</default>
+      <summary>Tap buttons</summary>
+      <description>
+        Which buttons two and three fingers tap.
+      </description>
+    </key>
+    <key name="tap-and-drag" type="bool">
+      <default>true</default>
+      <summary>Tap and drag</summary>
+      <description>
+        Whether a tap followed by holding the finger down drags.
+      </description>
+    </key>
+    <key name="tap-and-drag-lock" type="bool">
+      <default>false</default>
+      <summary>Tap and drag lock</summary>
+      <description>
+        Whether a drag goes on after lifting the finger for a moment.
+      </description>
+    </key>
+    <key name="disable-while-typing" type="bool">
+      <default>true</default>
+      <summary>Disable while typing</summary>
+      <description>
+        Whether the touchpad is ignored while typing.
+      </description>
+    </key>
+    <key name="scroll-method" enum="io.liri.fluo.TouchpadScrollMethod">
+      <default>default</default>
+      <summary>Scrolling method</summary>
+      <description>
+        How the touchpad scrolls. A method it lacks is the default of the device.
+      </description>
+    </key>
+    <key name="click-method" enum="io.liri.fluo.TouchpadClickMethod">
+      <default>default</default>
+      <summary>Click method</summary>
+      <description>
+        What makes a right or middle click on a touchpad without separate
+        buttons: where it is pressed, or with how many fingers.
+      </description>
+    </key>
+  </schema>
+</schemalist>

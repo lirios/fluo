@@ -5,6 +5,7 @@
 
 mod client;
 mod input;
+mod keyboard;
 mod session_lock;
 mod shortcuts;
 

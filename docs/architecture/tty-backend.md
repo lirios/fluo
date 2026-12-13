@@ -99,8 +99,9 @@ requests are dropped, because the host desktop has these keys.
   Mesa clients know which GPU to use. There is no `wl_drm`, because that needs
   smithay's `use_system_lib`.
 - **Input.** libinput, assigned to the seat, with devices opened through the
-  session. Mice and touchpads send relative motion, which moves the pointer
-  and stops at the edges of the output. Touchpads get tap to click.
+  session, and set up as [their settings](compositor.md#mice-and-touchpads)
+  say. Mice and touchpads send relative motion, which moves the pointer and
+  stops at the edges of the output.
 
 ## Screens
 

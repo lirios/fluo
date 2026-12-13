@@ -16,7 +16,7 @@ use smithay::{
 
 use crate::{
     handlers::dmabuf,
-    keybindings,
+    keybindings, peripherals,
     ready::Ready,
     runtime::{self, Runtime},
     shell,
@@ -59,6 +59,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
 
     let socket_name = runtime::register_wayland(&event_loop, &display)?;
     keybindings::watch(&event_loop.handle(), &mut aurora);
+    peripherals::watch_keyboard(&event_loop.handle(), &mut aurora);
     let runtime = Runtime::new(backend, display, aurora);
     let handle = event_loop.handle();
 

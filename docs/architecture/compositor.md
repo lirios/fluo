@@ -7,10 +7,80 @@ SPDX-License-Identifier: CC0-1.0
 
 `fluo-compositor` (`bin/compositor/`) runs in two backends, described in
 [the tty backend](tty-backend.md). This document describes what does not
-depend on the backend: what the power keys and the lid switch do, and the
-settings that say so. The keyboard shortcuts are in
-[keybindings](keybindings.md). The tty backend document describes how it holds the keys
-and the lid, and how it turns the built-in screen off.
+depend on the backend: how the keyboard, mice and touchpads behave, what the
+power keys and the lid switch do, and the settings that say so. The keyboard
+shortcuts are in [keybindings](keybindings.md). The tty backend document
+describes how it holds the keys and the lid, and how it turns the built-in
+screen off.
+
+## Input devices
+
+`bin/compositor/src/peripherals.rs` reads the schemas
+`io.liri.fluo.peripherals.keyboard`, `.mouse` and `.touchpad`
+(`data/settings/io.liri.fluo.peripherals.settei.xml`) when the compositor
+starts, and again when they change. A value that is not valid gives the key's
+default. The schemas must be installed: without them the compositor says so,
+and leaves the devices as they are.
+
+### Keyboard
+
+Both backends follow these.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `repeat` | boolean | `true` |
+| `repeat-rate` | Repeats per second, 1 to 200 | `25` |
+| `repeat-delay` | Milliseconds before the first repeat, 1 to 10000 | `400` |
+| `model` | XKB model | empty |
+| `layouts` | XKB layouts | empty |
+| `variants` | XKB variants, one for each layout | empty |
+| `options` | XKB options | empty |
+| `rules` | XKB rules, of which the first is used | empty |
+
+Clients repeat keys themselves, so the compositor only tells them the rate and
+the delay.
+
+An empty XKB value is the default of libxkbcommon, which `XKB_DEFAULT_LAYOUT`
+and the other `XKB_DEFAULT_*` variables change. To switch between several
+layouts, set an option such as `grp:alt_shift_toggle`. When XKB cannot make a
+keymap from the values, such as with an unknown layout, the current one stays.
+A new keymap forgets Caps Lock and the chosen layout, so it is made only when
+the XKB values change.
+
+### Mice and touchpads
+
+Only the tty backend follows these: nested, the devices belong to the host
+desktop. `bin/compositor/src/backend/tty/pointers.rs` applies them with
+libinput to every device, when it appears and when the settings change. A
+touchpad is a device that can be tapped. Every other pointing device is a
+mouse, trackpoints and trackballs included. Touchscreens and tablets are left
+alone.
+
+Both schemas have:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `speed` | -1 to 1 | `0` |
+| `accel-profile` | `default`, `flat`, `adaptive` | `default` |
+| `natural-scroll` | boolean | `false` for mice, `true` for touchpads |
+| `left-handed` | boolean | `false` |
+| `middle-click-emulation` | boolean | `false` |
+
+The touchpad's also has:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `send-events` | `enabled`, `disabled`, `disabled-on-external-mouse` | `enabled` |
+| `tap-to-click` | boolean | `true` |
+| `tap-button-map` | `default`, `left-right-middle`, `left-middle-right` | `default` |
+| `tap-and-drag` | boolean | `true` |
+| `tap-and-drag-lock` | boolean | `false` |
+| `disable-while-typing` | boolean | `true` |
+| `scroll-method` | `default`, `two-finger`, `edge`, `none` | `default` |
+| `click-method` | `default`, `areas`, `fingers` | `default` |
+
+`default`, and a choice the device lacks, mean what libinput prefers for that
+device. A setting that a device does not support at all does nothing.
 
 ## Power keys and the lid switch
 

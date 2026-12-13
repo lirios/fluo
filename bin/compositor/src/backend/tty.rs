@@ -6,6 +6,7 @@
 //! for its login session. See docs/architecture/tty-backend.md.
 
 mod outputs;
+mod pointers;
 mod session;
 
 use std::{
@@ -49,7 +50,7 @@ use smithay::{
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
-        input::{Device as InputDevice, Libinput, event::switch::Switch},
+        input::{Libinput, event::switch::Switch},
         wayland_server::{Display, DisplayHandle, backend::GlobalId},
     },
     utils::{DeviceFd, Transform},
@@ -57,6 +58,7 @@ use smithay::{
 
 use self::{
     outputs::{ConnectorInfo, choose_connector, choose_mode, docked, scan},
+    pointers::Devices,
     session::LogindSession,
 };
 use crate::{
@@ -64,6 +66,7 @@ use crate::{
     input::{BackendRequest, PowerKey},
     keybindings,
     logind::{self, Outcome, Request},
+    peripherals::{self, PointerSettings},
     power::{self, Act, Policy, PowerPress, Settings},
     ready::Ready,
     render::OutputElement,
@@ -128,6 +131,8 @@ struct Driven {
 pub(crate) struct Tty {
     session: LogindSession,
     libinput: Libinput,
+    /// What libinput found, to set up as the settings say
+    devices: Devices,
     node: DrmNode,
     outputs: Outputs,
     renderer: GlesRenderer,
@@ -276,10 +281,25 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         }
     };
 
+    // Only here too: nested, mice and touchpads belong to the host desktop
+    let (devices, pointer_changes) = match PointerSettings::load() {
+        Ok((settings, pointers, changes)) => {
+            (Devices::new(Some(pointers)), Some((settings, changes)))
+        }
+        Err(error) => {
+            eprintln!(
+                "Mice and touchpads keep libinput's defaults, as their settings could not \
+                 be read: {error}"
+            );
+            (Devices::new(None), None)
+        }
+    };
+
     let mut tty = Tty {
         paused: !session.is_active(),
         session,
         libinput: libinput.clone(),
+        devices,
         node,
         outputs,
         renderer,
@@ -307,6 +327,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
 
     let socket_name = runtime::register_wayland(&event_loop, &display)?;
     keybindings::watch(&handle, &mut aurora);
+    peripherals::watch_keyboard(&handle, &mut aurora);
     let runtime = Runtime::new(tty, display, aurora);
     let signal = event_loop.get_signal();
 
@@ -337,6 +358,18 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
                 match power.settings.read() {
                     Ok(policy) => power.policy = policy,
                     Err(error) => eprintln!("Keeping the power settings as they were: {error}"),
+                }
+            }
+        })?;
+    }
+    if let Some((settings, changes)) = pointer_changes {
+        handle.insert_source(changes, move |event, _, runtime| {
+            if let Channel::Msg(()) = event {
+                match settings.read() {
+                    Ok(pointers) => runtime.backend.devices.apply(pointers),
+                    Err(error) => {
+                        eprintln!("Keeping the mouse and touchpad settings as they were: {error}")
+                    }
                 }
             }
         })?;
@@ -784,9 +817,12 @@ fn vblank(runtime: &mut Runtime<Tty>, crtc: crtc::Handle) {
     }
 }
 
-fn input(runtime: &mut Runtime<Tty>, mut event: InputEvent<LibinputInputBackend>) {
-    if let InputEvent::DeviceAdded { device } = &mut event {
-        set_up(device);
+fn input(runtime: &mut Runtime<Tty>, event: InputEvent<LibinputInputBackend>) {
+    if let InputEvent::DeviceRemoved { device } = &event {
+        runtime.backend.devices.remove(device);
+    }
+    if let InputEvent::DeviceAdded { device } = &event {
+        runtime.backend.devices.add(device.clone());
         // libinput reports a closed lid right after adding its switch, among
         // the events it already has: it ends with them
         if device.switch_has_switch(Switch::Lid) == Ok(true) {
@@ -802,14 +838,6 @@ fn input(runtime: &mut Runtime<Tty>, mut event: InputEvent<LibinputInputBackend>
         runtime.backend.fulfil(&mut runtime.aurora, request);
     }
     runtime.redraw = true;
-}
-
-/// What Fluo wants from every device that libinput finds.
-fn set_up(device: &mut InputDevice) {
-    // Touchpads, as people expect them to work
-    if device.config_tap_finger_count() > 0 {
-        let _ = device.config_tap_set_enabled(true);
-    }
 }
 
 fn udev(

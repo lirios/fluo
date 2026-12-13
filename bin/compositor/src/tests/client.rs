@@ -5,6 +5,7 @@
 
 use std::{
     fs::File,
+    os::unix::fs::FileExt,
     os::{fd::AsFd, unix::net::UnixStream},
 };
 
@@ -61,6 +62,10 @@ pub(super) struct Toplevel {
 pub(super) struct Recorded {
     pub(super) toplevels: Vec<Toplevel>,
     pub(super) keys: Vec<u32>,
+    /// Every keymap received, the latest last
+    pub(super) keymaps: Vec<String>,
+    /// The latest rate and delay of key repeats
+    pub(super) repeat_info: Option<(i32, i32)>,
     /// Every input event with the id of the surface it was sent to.
     pub(super) input: Vec<(u32, &'static str)>,
     keyboard_focus: u32,
@@ -505,6 +510,17 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Recorded {
                 state.keyboard_focus = surface.id().protocol_id();
             }
             wl_keyboard::Event::Leave { .. } => state.keyboard_focus = 0,
+            wl_keyboard::Event::Keymap { fd, size, .. } => {
+                // Shared, so read from the start whatever the offset is
+                let mut bytes = vec![0; size as usize];
+                File::from(fd).read_exact_at(&mut bytes, 0).unwrap();
+                state
+                    .keymaps
+                    .push(String::from_utf8_lossy(&bytes).into_owned());
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                state.repeat_info = Some((rate, delay));
+            }
             wl_keyboard::Event::Key { key, .. } => {
                 state.keys.push(key);
                 state.input.push((state.keyboard_focus, "key"));

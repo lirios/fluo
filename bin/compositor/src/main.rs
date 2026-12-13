@@ -7,6 +7,7 @@ mod handlers;
 mod input;
 mod keybindings;
 mod logind;
+mod peripherals;
 mod power;
 mod ready;
 mod render;

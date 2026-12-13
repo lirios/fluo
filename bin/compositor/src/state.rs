@@ -32,6 +32,7 @@ use crate::{
     handlers::{SessionLock, ShellLink, WlrForeignToplevelState, lock_manager},
     input::{BackendRequest, PointerState, Switcher},
     keybindings::Bindings,
+    peripherals::Keymap,
     window::Window,
 };
 
@@ -68,6 +69,8 @@ pub(crate) struct Aurora {
     pub(crate) suppressed_keys: HashMap<Keycode, Option<&'static str>>,
     /// What the desktop's shortcuts do, from the settings.
     pub(crate) bindings: Bindings,
+    /// The names the keymap of the keyboard was made from
+    pub(crate) keymap: Keymap,
     /// A key asked to end the compositor.
     pub(crate) quit: bool,
     /// Fingers currently on the screen.
@@ -116,6 +119,7 @@ impl Aurora {
             dnd_icon: None,
             suppressed_keys: HashMap::new(),
             bindings: Bindings::default(),
+            keymap: Keymap::default(),
             quit: false,
             touch_slots: HashSet::new(),
             layer_has_focus: false,
