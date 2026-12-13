@@ -66,6 +66,8 @@ pub(super) struct Recorded {
     pub(super) keymaps: Vec<String>,
     /// The latest rate and delay of key repeats
     pub(super) repeat_info: Option<(i32, i32)>,
+    /// Which way each scroll was, compared with the fingers or the wheel
+    pub(super) scroll_directions: Vec<wl_pointer::AxisRelativeDirection>,
     /// Every input event with the id of the surface it was sent to.
     pub(super) input: Vec<(u32, &'static str)>,
     keyboard_focus: u32,
@@ -154,7 +156,7 @@ impl Client {
     pub(super) fn bind(&mut self) {
         let (list, queue) = registry_queue_init::<Recorded>(&self.connection).unwrap();
         let qh = queue.handle();
-        let seat: WlSeat = list.bind(&qh, 1..=7, ()).unwrap();
+        let seat: WlSeat = list.bind(&qh, 1..=9, ()).unwrap();
         seat.get_keyboard(&qh, ());
         seat.get_pointer(&qh, ());
         seat.get_touch(&qh, ());
@@ -550,6 +552,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Recorded {
                 "button"
             }
             wl_pointer::Event::Axis { .. } => "axis",
+            wl_pointer::Event::AxisRelativeDirection { direction, .. } => {
+                state.scroll_directions.extend(direction.into_result().ok());
+                return;
+            }
             wl_pointer::Event::Leave { .. } => {
                 state.pointer_focus = 0;
                 return;

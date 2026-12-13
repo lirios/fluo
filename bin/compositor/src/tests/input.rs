@@ -4,10 +4,11 @@
 //! An input backend that produces whatever events a test asks for.
 
 use smithay::backend::input::{
-    AbsolutePositionEvent, ButtonState, Device, DeviceCapability, Event, InputBackend, KeyState,
-    KeyboardKeyEvent, Keycode, PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent,
-    Switch, SwitchState, SwitchToggleEvent, TouchDownEvent, TouchEvent, TouchFrameEvent,
-    TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
+    AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
+    DeviceCapability, Event, InputBackend, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent,
+    PointerButtonEvent, PointerMotionAbsoluteEvent, PointerMotionEvent, Switch, SwitchState,
+    SwitchToggleEvent, TouchDownEvent, TouchEvent, TouchFrameEvent, TouchMotionEvent, TouchSlot,
+    TouchUpEvent, UnusedEvent,
 };
 
 pub(super) struct Backend;
@@ -161,6 +162,31 @@ impl PointerMotionEvent<Backend> for RelativeMotion {
     }
 }
 
+/// A vertical scroll of one wheel step.
+pub(super) struct Wheel {
+    pub(super) direction: AxisRelativeDirection,
+    pub(super) time: u32,
+}
+event!(Wheel);
+
+impl PointerAxisEvent<Backend> for Wheel {
+    fn amount(&self, axis: Axis) -> Option<f64> {
+        (axis == Axis::Vertical).then_some(15.0)
+    }
+
+    fn amount_v120(&self, axis: Axis) -> Option<f64> {
+        (axis == Axis::Vertical).then_some(120.0)
+    }
+
+    fn source(&self) -> AxisSource {
+        AxisSource::Wheel
+    }
+
+    fn relative_direction(&self, _axis: Axis) -> AxisRelativeDirection {
+        self.direction
+    }
+}
+
 /// A finger in output coordinates.
 pub(super) struct Touch {
     pub(super) x: f64,
@@ -201,7 +227,7 @@ impl TouchFrameEvent<Backend> for Touch {}
 impl InputBackend for Backend {
     type Device = TestDevice;
     type KeyboardKeyEvent = Key;
-    type PointerAxisEvent = UnusedEvent;
+    type PointerAxisEvent = Wheel;
     type PointerButtonEvent = Button;
     type PointerMotionEvent = RelativeMotion;
     type PointerMotionAbsoluteEvent = Motion;

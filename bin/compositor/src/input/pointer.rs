@@ -351,7 +351,11 @@ impl Aurora {
                 .amount(axis)
                 .unwrap_or_else(|| discrete.unwrap_or(0.0) / 8.0);
             if amount != 0.0 {
-                frame = frame.value(axis, amount);
+                // Natural scrolling inverts it, which apps may want to
+                // undo, such as for a slider
+                frame = frame
+                    .value(axis, amount)
+                    .relative_direction(axis, event.relative_direction(axis));
                 if let Some(discrete) = discrete {
                     frame = frame.v120(axis, discrete as i32);
                 }

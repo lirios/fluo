@@ -82,6 +82,10 @@ The touchpad's also has:
 `default`, and a choice the device lacks, mean what libinput prefers for that
 device. A setting that a device does not support at all does nothing.
 
+With `natural-scroll` on, apps are told that scrolling is inverted
+(`wl_pointer.axis_relative_direction`), so that they can follow the fingers
+where that matters, such as for a slider.
+
 ## Power keys and the lid switch
 
 Only the tty backend holds logind's inhibitors for the power, suspend and

@@ -13,7 +13,9 @@ use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 
 use fluo_backlight::Step;
 use smithay::{
-    backend::input::{ButtonState, InputEvent, KeyState, Switch, SwitchState},
+    backend::input::{
+        AxisRelativeDirection, ButtonState, InputEvent, KeyState, Switch, SwitchState,
+    },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{Display, Resource},
     utils::{Logical, Point, Rectangle},
@@ -265,6 +267,18 @@ impl Harness {
             .process_input::<Backend>(InputEvent::TouchFrame { event: touch() });
     }
 
+    fn scroll(&mut self, direction: AxisRelativeDirection) {
+        self.time += 1;
+        self.aurora
+            .process_input::<Backend>(InputEvent::PointerAxis {
+                event: input::Wheel {
+                    direction,
+                    time: self.time,
+                },
+            });
+        self.roundtrip();
+    }
+
     fn key(&mut self, code: u32, state: KeyState) {
         self.time += 1;
         self.aurora.process_input::<Backend>(InputEvent::Keyboard {
@@ -322,6 +336,23 @@ fn server_side_decorations_surround_the_client() {
     assert!(window.is_decorated());
     let size = (400 + 2 * BORDER, 300 + TITLEBAR_HEIGHT + 2 * BORDER);
     assert_eq!(harness.geometry(&window).size, size.into());
+}
+
+#[test]
+fn clients_are_told_when_scrolling_is_inverted() {
+    use wayland_client::protocol::wl_pointer::AxisRelativeDirection as Told;
+
+    let mut harness = Harness::new();
+    let (_surface, window) = harness.open(false);
+    harness.motion(harness.geometry(&window).loc + Point::from((10, 10)));
+
+    harness.scroll(AxisRelativeDirection::Inverted);
+    harness.scroll(AxisRelativeDirection::Identical);
+
+    assert_eq!(
+        harness.client.recorded.scroll_directions,
+        [Told::Inverted, Told::Identical]
+    );
 }
 
 #[test]
