@@ -23,8 +23,9 @@ settings, and `bin/compositor/src/logind.rs` asks it.
 
 The schema is `io.liri.fluo.power` (`data/settings/io.liri.fluo.power.settei.xml`),
 read with settei like the session reads the locale. The compositor reads it
-when it starts, and again when it changes. Without it, for example when the
-schemas are not installed, it says so and uses the defaults below.
+when it starts, and again when it changes. The schemas must be installed: the
+defaults are only there. Without them the compositor says so and does not take
+the keys and the lid from logind, which handles them as `logind.conf` says.
 
 | Key | Values | Default |
 | --- | --- | --- |
@@ -33,7 +34,7 @@ schemas are not installed, it says so and uses the defaults below.
 | `lid-close-action` | `suspend`, `hibernate`, `lock`, `nothing` | `suspend` |
 | `lid-close-action-on-ac` | the same | `suspend` |
 
-A value that is not one of these keeps the key's default.
+A value that is not one of these gives the key's default.
 
 ### What they do
 

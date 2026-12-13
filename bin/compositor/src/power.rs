@@ -12,11 +12,7 @@ use std::{
 };
 
 use fluo_logind::power::Action;
-use settei::{
-    backends::Watch,
-    engine::{EngineError, SettingsEngine},
-    value::Value,
-};
+use settei::{backends::Watch, engine::SettingsEngine, value::Value};
 use smithay::reexports::calloop::channel::{self, Channel};
 
 use crate::{input::PowerKey, logind::Request};
@@ -129,7 +125,7 @@ pub(crate) enum PowerPress {
     Wait { short: Option<Act>, long: Request },
 }
 
-/// What the keys and the lid do. The default is the one of the schema.
+/// What the keys and the lid do, as the settings say
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Policy {
     power_button: PowerButton,
@@ -138,44 +134,29 @@ pub(crate) struct Policy {
     lid_close_on_ac: LidClose,
 }
 
-impl Default for Policy {
-    fn default() -> Policy {
-        Policy {
-            power_button: PowerButton::Interactive,
-            power_long_press: LongPress::Nothing,
-            lid_close: LidClose::Suspend,
-            lid_close_on_ac: LidClose::Suspend,
-        }
-    }
-}
-
 impl Policy {
-    /// Reads the settings. A key that has no valid value keeps its default.
-    fn read(engine: &SettingsEngine) -> Policy {
-        fn nick<T>(engine: &SettingsEngine, key: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
+    /// Reads the settings. A value that is not valid gives the schema's
+    /// default, so this fails only when the schema is not the one expected.
+    fn read(engine: &SettingsEngine) -> Result<Policy, String> {
+        fn nick<T>(
+            engine: &SettingsEngine,
+            key: &str,
+            parse: fn(&str) -> Option<T>,
+        ) -> Result<T, String> {
             match engine.get(key) {
-                Ok(Value::String(nick)) => parse(&nick).or_else(|| {
-                    eprintln!("Ignoring the power setting {key}: unknown value {nick}");
-                    None
-                }),
-                Ok(_) => None,
-                Err(error) => {
-                    eprintln!("Could not read the power setting {key}: {error}");
-                    None
+                Ok(Value::String(nick)) => {
+                    parse(&nick).ok_or_else(|| format!("{key}: unknown value {nick}"))
                 }
+                Ok(_) => Err(format!("{key}: not a string")),
+                Err(error) => Err(format!("{key}: {error}")),
             }
         }
-        let default = Policy::default();
-        Policy {
-            power_button: nick(engine, "power-button-action", PowerButton::parse)
-                .unwrap_or(default.power_button),
-            power_long_press: nick(engine, "power-button-long-press-action", LongPress::parse)
-                .unwrap_or(default.power_long_press),
-            lid_close: nick(engine, "lid-close-action", LidClose::parse)
-                .unwrap_or(default.lid_close),
-            lid_close_on_ac: nick(engine, "lid-close-action-on-ac", LidClose::parse)
-                .unwrap_or(default.lid_close_on_ac),
-        }
+        Ok(Policy {
+            power_button: nick(engine, "power-button-action", PowerButton::parse)?,
+            power_long_press: nick(engine, "power-button-long-press-action", LongPress::parse)?,
+            lid_close: nick(engine, "lid-close-action", LidClose::parse)?,
+            lid_close_on_ac: nick(engine, "lid-close-action-on-ac", LidClose::parse)?,
+        })
     }
 
     /// What a key does. Suspend and hibernate keys do what they say.
@@ -252,18 +233,21 @@ pub(crate) struct Settings {
 impl Settings {
     /// Opens the settings, and reads them. Changes come through the channel,
     /// for [`Settings::read`] to read again.
-    pub(crate) fn load() -> Result<(Settings, Policy, Channel<()>), EngineError> {
-        Self::with_engine(SettingsEngine::new(SCHEMA, None)?)
+    pub(crate) fn load() -> Result<(Settings, Policy, Channel<()>), String> {
+        let engine = SettingsEngine::new(SCHEMA, None).map_err(|error| error.to_string())?;
+        Self::with_engine(engine)
     }
 
-    fn with_engine(engine: SettingsEngine) -> Result<(Settings, Policy, Channel<()>), EngineError> {
+    fn with_engine(engine: SettingsEngine) -> Result<(Settings, Policy, Channel<()>), String> {
         let (sender, changes) = channel::channel();
         // May be called from any thread, and must not block
         let sender = Mutex::new(sender);
-        let watch = engine.watch(Arc::new(move |_key: &str| {
-            let _ = sender.lock().unwrap().send(());
-        }))?;
-        let policy = Policy::read(&engine);
+        let watch = engine
+            .watch(Arc::new(move |_key: &str| {
+                let _ = sender.lock().unwrap().send(());
+            }))
+            .map_err(|error| error.to_string())?;
+        let policy = Policy::read(&engine)?;
         Ok((
             Settings {
                 engine: Arc::new(engine),
@@ -274,7 +258,7 @@ impl Settings {
         ))
     }
 
-    pub(crate) fn read(&self) -> Policy {
+    pub(crate) fn read(&self) -> Result<Policy, String> {
         Policy::read(&self.engine)
     }
 }
@@ -302,14 +286,40 @@ mod tests {
         (engine, backend)
     }
 
+    /// What the schema's defaults ask for
+    fn defaults() -> Policy {
+        Policy::read(&engine().0).unwrap()
+    }
+
     fn set(engine: &SettingsEngine, key: &str, nick: &str) {
         engine.set(key, &Value::String(nick.into())).unwrap();
     }
 
     #[test]
-    fn the_schema_defaults_are_the_default_policy() {
-        let (engine, _backend) = engine();
-        assert_eq!(Policy::read(&engine), Policy::default());
+    fn the_schema_has_the_defaults() {
+        assert_eq!(
+            defaults(),
+            Policy {
+                power_button: PowerButton::Interactive,
+                power_long_press: LongPress::Nothing,
+                lid_close: LidClose::Suspend,
+                lid_close_on_ac: LidClose::Suspend,
+            }
+        );
+    }
+
+    #[test]
+    fn another_schema_gives_no_policy() {
+        let schemas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/settings");
+        let schemas = CompiledSchemas::compile_dir(schemas, true).unwrap();
+        let engine = SettingsEngine::with_backend(
+            &schemas,
+            "io.liri.fluo.keybindings",
+            None,
+            Arc::new(MemoryBackend::default()),
+        )
+        .unwrap();
+        assert!(Policy::read(&engine).is_err());
     }
 
     #[test]
@@ -320,7 +330,7 @@ mod tests {
         set(&engine, "lid-close-action", "hibernate");
         set(&engine, "lid-close-action-on-ac", "lock");
         assert_eq!(
-            Policy::read(&engine),
+            Policy::read(&engine).unwrap(),
             Policy {
                 power_button: PowerButton::PowerOff,
                 power_long_press: LongPress::Hibernate,
@@ -354,7 +364,7 @@ mod tests {
         for power_button in [PowerButton::PowerOff, PowerButton::Nothing] {
             let policy = Policy {
                 power_button,
-                ..Policy::default()
+                ..defaults()
             };
             assert_eq!(policy.key(PowerKey::Suspend), SUSPENDS);
             assert_eq!(policy.key(PowerKey::Hibernate), HIBERNATES);
@@ -366,7 +376,7 @@ mod tests {
         let key = |power_button| {
             Policy {
                 power_button,
-                ..Policy::default()
+                ..defaults()
             }
             .key(PowerKey::Power)
         };
@@ -385,11 +395,11 @@ mod tests {
         let with = |power_button, power_long_press| Policy {
             power_button,
             power_long_press,
-            ..Policy::default()
+            ..defaults()
         };
         // The default
         assert_eq!(
-            Policy::default().power_pressed(),
+            defaults().power_pressed(),
             PowerPress::Now(Some(Act::PowerMenu))
         );
         assert_eq!(
@@ -431,7 +441,7 @@ mod tests {
         let policy = Policy {
             lid_close: LidClose::Hibernate,
             lid_close_on_ac: LidClose::Lock,
-            ..Policy::default()
+            ..defaults()
         };
         assert_eq!(policy.lid_closed(false, false, false), HIBERNATE);
         assert_eq!(
@@ -449,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_docked_or_already_closed_lid_asks_nothing() {
-        let policy = Policy::default();
+        let policy = defaults();
         assert_eq!(policy.lid_closed(false, false, false), SUSPEND);
         for on_ac in [false, true] {
             assert_eq!(policy.lid_closed(true, false, on_ac), None);
@@ -506,7 +516,7 @@ mod tests {
     fn changes_are_reported_and_read_again() {
         let (engine, _backend) = engine();
         let (settings, policy, changes) = Settings::with_engine(engine).unwrap();
-        assert_eq!(policy, Policy::default());
+        assert_eq!(policy, defaults());
 
         let mut event_loop = EventLoop::<bool>::try_new().unwrap();
         event_loop
@@ -521,6 +531,6 @@ mod tests {
             .dispatch(Duration::from_millis(100), &mut changed)
             .unwrap();
         assert!(changed);
-        assert_eq!(settings.read().lid_close, LidClose::Nothing);
+        assert_eq!(settings.read().unwrap().lid_close, LidClose::Nothing);
     }
 }

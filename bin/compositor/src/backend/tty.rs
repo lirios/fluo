@@ -95,6 +95,15 @@ enum Frame {
     QueuedAndDirty,
 }
 
+/// The power keys and the lid switch, taken from logind, and what to do with
+/// them
+struct Power {
+    /// Holds them back from logind, which acts on them itself without it
+    logind: logind::Handler,
+    settings: Settings,
+    policy: Policy,
+}
+
 /// A power button that is down, when holding it down does something else.
 struct HeldPowerKey {
     /// Ends the wait, and does that
@@ -129,12 +138,9 @@ pub(crate) struct Tty {
     /// The backlight device of the screen, and the way to set it.
     backlight: Option<String>,
     brightness: Option<Writer>,
-    /// Holds the power keys and the lid switch back from logind, which acts
-    /// on them itself without it.
-    power: Option<logind::Handler>,
-    /// What the power keys and the lid do, from the settings
-    policy: Policy,
-    settings: Option<Settings>,
+    /// Set when Fluo handles the power keys and the lid switch. Without it,
+    /// logind does.
+    power: Option<Power>,
     power_key: Option<HeldPowerKey>,
     /// Whether the lid is closed, as the last event told
     lid_closed: bool,
@@ -235,26 +241,38 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     )
     .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
     .ok();
-    // Only here: nested, the keys and the lid belong to the host desktop
-    let (power, power_outcomes) = match logind::Handler::start(
-        session.controller().connection().inner(),
-        session.controller().path(),
-    ) {
-        Ok((handler, outcomes)) => (Some(handler), Some(outcomes)),
+    // Only here: nested, the keys and the lid belong to the host desktop.
+    // Without the settings Fluo would not know what to do with them, so it
+    // leaves them to logind.
+    let (power, power_events) = match Settings::load() {
+        Ok((settings, policy, settings_changes)) => {
+            match logind::Handler::start(
+                session.controller().connection().inner(),
+                session.controller().path(),
+            ) {
+                Ok((logind, outcomes)) => (
+                    Some(Power {
+                        logind,
+                        settings,
+                        policy,
+                    }),
+                    Some((outcomes, settings_changes)),
+                ),
+                Err(error) => {
+                    eprintln!(
+                        "Could not take the power keys and the lid switch from logind, \
+                             which keeps handling them: {error}"
+                    );
+                    (None, None)
+                }
+            }
+        }
         Err(error) => {
             eprintln!(
-                "Could not take the power keys and the lid switch from logind, \
-                     which keeps handling them: {error}"
+                "logind keeps handling the power keys and the lid switch, as the power \
+                     settings could not be read: {error}"
             );
             (None, None)
-        }
-    };
-
-    let (settings, policy, settings_changes) = match Settings::load() {
-        Ok((settings, policy, changes)) => (Some(settings), policy, Some(changes)),
-        Err(error) => {
-            eprintln!("Using the default power settings, which could not be read: {error}");
-            (None, Policy::default(), None)
         }
     };
 
@@ -270,8 +288,6 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         backlight: None,
         brightness,
         power,
-        policy,
-        settings,
         power_key: None,
         lid_closed: false,
         docked: false,
@@ -304,7 +320,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     handle.insert_source(UdevBackend::new(&seat)?, move |event, _, runtime| {
         udev(runtime, event, &signal)
     })?;
-    if let Some(outcomes) = power_outcomes {
+    if let Some((outcomes, settings_changes)) = power_events {
         handle.insert_source(outcomes, |event, _, _| {
             if let Channel::Msg(Outcome {
                 request,
@@ -314,13 +330,14 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
                 eprintln!("logind could not {}: {error}", request.name());
             }
         })?;
-    }
-    if let Some(changes) = settings_changes {
-        handle.insert_source(changes, |event, _, runtime| {
+        handle.insert_source(settings_changes, |event, _, runtime| {
             if let Channel::Msg(()) = event
-                && let Some(settings) = &runtime.backend.settings
+                && let Some(power) = &mut runtime.backend.power
             {
-                runtime.backend.policy = settings.read();
+                match power.settings.read() {
+                    Ok(policy) => power.policy = policy,
+                    Err(error) => eprintln!("Keeping the power settings as they were: {error}"),
+                }
             }
         })?;
     }
@@ -474,7 +491,10 @@ impl Tty {
             }
             // Without the inhibitors, logind acts on the keys itself
             BackendRequest::PowerKey(PowerKey::Power) => self.power_pressed(aurora),
-            BackendRequest::PowerKey(key) => self.act(aurora, self.policy.key(key)),
+            BackendRequest::PowerKey(key) => {
+                let act = self.power.as_ref().and_then(|power| power.policy.key(key));
+                self.act(aurora, act);
+            }
             BackendRequest::PowerKeyReleased(PowerKey::Power) => self.power_released(aurora),
             BackendRequest::PowerKeyReleased(_) => {}
             BackendRequest::Lid { closed } => {
@@ -510,7 +530,7 @@ impl Tty {
     /// Asks logind for something, when Fluo handles the keys and the lid.
     fn perform(&self, request: Option<Request>) {
         if let (Some(power), Some(request)) = (&self.power, request) {
-            power.perform(request);
+            power.logind.perform(request);
         }
     }
 
@@ -553,10 +573,10 @@ impl Tty {
 
     /// The power button went down: it acts, or waits to see for how long.
     fn power_pressed(&mut self, aurora: &mut Aurora) {
-        if self.power.is_none() {
+        let Some(power) = &self.power else {
             return;
-        }
-        let (short, long) = match self.policy.power_pressed() {
+        };
+        let (short, long) = match power.policy.power_pressed() {
             PowerPress::Now(act) => {
                 self.act(aurora, act);
                 return;
@@ -600,11 +620,11 @@ impl Tty {
     /// Does what the settings say a closed lid does. Without the inhibitor,
     /// logind does it.
     fn lid_closed_request(&self, docked: bool, at_startup: bool) {
-        if self.power.is_none() {
+        let Some(power) = &self.power else {
             return;
-        }
+        };
         let on_ac = power::on_ac(Path::new(power::POWER_SUPPLY));
-        self.perform(self.policy.lid_closed(docked, at_startup, on_ac));
+        self.perform(power.policy.lid_closed(docked, at_startup, on_ac));
     }
 
     /// Whether logind means this device by its numbers.

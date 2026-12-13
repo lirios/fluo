@@ -129,7 +129,8 @@ On a console, the compositor holds logind's `handle-power-key`,
 `handle-suspend-key` and `handle-hibernate-key` inhibitors (`Fluo/Keys`) and
 `handle-lid-switch` (`Fluo/Lid`), in block mode, for as long as it lives
 (`bin/compositor/src/logind.rs`). Nested, it takes none, because the host
-desktop needs them. If it cannot take both, it says so and takes neither, and
+desktop needs them. If it cannot take both, or cannot read
+[the power settings](compositor.md#settings), it says so and takes neither, and
 logind goes on handling the keys and the lid.
 
 **Keys.** They are matched by key code, as logind does, so they do not depend
