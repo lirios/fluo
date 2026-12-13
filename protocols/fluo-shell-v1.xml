@@ -16,7 +16,8 @@ SPDX-License-Identifier: CC0-1.0
     The compositor only announces fluo_shell_v1 to the shell, and nobody else
     can bind it. It lets the compositor ask the shell for the user interface
     that only the shell has, such as the power choices that the power button
-    shows.
+    shows. It also tells the shell about the keyboard shortcuts that are
+    the shell's to act on.
 
     Every question has a serial that the shell answers. The compositor does
     not wait for ever for the shell to answer: a shell that does not, because
@@ -30,6 +31,12 @@ SPDX-License-Identifier: CC0-1.0
       The shell binds it once for as long as it runs. When it binds it more
       than once, the compositor asks the latest.
     </description>
+
+    <enum name="key_state">
+      <description summary="whether the key of a shortcut is down"/>
+      <entry name="released" value="0" summary="the key was released"/>
+      <entry name="pressed" value="1" summary="the key was pressed"/>
+    </enum>
 
     <request name="destroy" type="destructor">
       <description summary="destroy the link">
@@ -47,6 +54,22 @@ SPDX-License-Identifier: CC0-1.0
         The compositor does not send it while the session is locked.
       </description>
       <arg name="serial" type="uint" summary="the serial to answer with"/>
+    </event>
+
+    <event name="shortcut">
+      <description summary="a shortcut of the shell">
+        The keys of a shortcut that the shell acts on were pressed or
+        released. The compositor keeps them from the applications. It is not
+        a question: there is nothing to answer.
+
+        A press is not sent while the session is locked. A release always
+        follows its press, even if the session was locked in between.
+      </description>
+      <arg name="name" type="string" summary="the key of the
+        io.liri.fluo.keybindings schema, such as lock-screen"/>
+      <arg name="state" type="uint" enum="key_state"/>
+      <arg name="time" type="uint" summary="timestamp with millisecond
+        granularity"/>
     </event>
 
     <request name="power_menu_shown">

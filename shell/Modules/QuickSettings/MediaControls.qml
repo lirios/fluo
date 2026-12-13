@@ -3,14 +3,15 @@
 
 import QtQuick
 import QtQuick.Layouts
-import Quickshell.Services.Mpris
 import Fluid as MD
 
-// Controls of the media player that is playing, or else of the first one
+import qs.Modules.Media
+
+// Controls of the active media player
 Rectangle {
     id: root
 
-    readonly property var player: Mpris.players.values.find(p => p.isPlaying) ?? Mpris.players.values[0] ?? null
+    readonly property var player: ActivePlayer.player
 
     visible: player !== null
     implicitHeight: 64

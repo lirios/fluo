@@ -8,8 +8,8 @@ SPDX-License-Identifier: CC0-1.0
 `fluo_shell_v1` (`protocols/fluo-shell-v1.xml`) is a private Wayland protocol
 between the compositor and the shell. The compositor uses it to ask the shell
 for the user interface that only the shell has. It shows the power choices
-when the power button is interactive, and it is where other questions of this
-kind go.
+when the power button is interactive, and it acts on the keyboard shortcuts
+that are its own.
 
 It is private to Fluo: the compositor and the shell are always installed
 together, so it has no version history to keep.
@@ -47,11 +47,20 @@ again, the compositor asks the latest.
 | --- | --- | --- |
 | `power_menu(serial)` | compositor | Show the power choices. Not sent while the session is locked |
 | `power_menu_shown(serial)` | shell | They are shown |
+| `shortcut(name, state, time)` | compositor | The keys of a shortcut of the shell were pressed or released |
 | `destroy` | shell | The compositor goes back to what it does without a shell |
 
 Every question has a serial that the shell answers, and the compositor does not
 wait for ever. A key press must always do something, so a shell that is not
 there, or hangs, or crashed, must not make it do nothing.
+
+## Shortcuts
+
+`shortcut` is not a question: it has no serial and no answer. `name` is the key
+of the settings, such as `lock-screen` (see [keybindings](keybindings.md)). A
+press is not sent while the session is locked, and a release always follows its
+press. While no shell is bound, the compositor leaves these keys to
+applications. A shell that hangs gets them late.
 
 ## The power button
 
@@ -76,20 +85,27 @@ confirmation before restarting, shutting down and logging out.
   stalls the compositor, and calls back from that thread.
 - **`imports/compositor`** is the QML module `Fluo.Compositor`, with the
   singleton `Compositor`: `available` says whether the link is there, and
-  `powerMenuRequested()` is emitted on Qt's thread. It answers
+  `shortcut(name, pressed, time)` and `powerMenuRequested()` are emitted on
+  Qt's thread. It answers
   `power_menu_shown` only after the signal was emitted, so that an answer also
   says that the user interface is not stuck.
 - **`shell/Modules/Power/PowerMenuDialog.qml`** shows the choices, and hands
   over to `PowerConfirmationDialog` to confirm. `PowerActions.qml` has the
   actions that both it and Quick Settings use.
+- **`shell/Modules/Shortcuts/Shortcuts.qml`** acts on the shortcuts. The
+  compositor does not repeat a key that is held down, so it repeats the volume
+  keys itself, from the press to the release. `main-menu` is handled by the
+  launcher in `shell/Modules/Shelf/ShelfLauncher.qml`, on the first screen.
 
 ## Tests
 
 - The protocol's server side, in `bin/compositor/src/tests/session_lock.rs`:
   who may bind it, asking and answering, a locked session, a shell that went
   away, a shell that came back. One test connects with the real
-  `fluo-shell-client`.
-- `fluo-shell-client` against a compositor of its own: asking, answering, no
+  `fluo-shell-client`. `tests/shortcuts.rs` there has the shortcuts, from the
+  key to the event.
+- `fluo-shell-client` against a compositor of its own: asking, answering,
+  shortcuts, no
   link offered, the thread ending, and which descriptors it takes.
 - `tests/compositor.rs`: the QML module loads, and is not available without the
   compositor.
@@ -104,7 +120,7 @@ session bus. See [dialogs from the shell](portal.md#dialogs-from-the-shell).
 
 ## Current limits
 
-- **Only the power menu.** There are no other questions yet.
+- **Only one question**, the power menu.
 - **Not on the lock screen.** The power button suspends there, as the shell
   does not draw the power menu over it.
 - **One output.** The dialog goes on the first screen.

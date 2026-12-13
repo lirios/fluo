@@ -11,6 +11,9 @@
 #![allow(non_upper_case_globals, non_snake_case, unused_imports)]
 #![allow(missing_docs, clippy::all)]
 
+// The macros below do not tell Cargo to build again when the protocol changes
+const _: &str = include_str!("../../../protocols/fluo-shell-v1.xml");
+
 #[cfg(feature = "client")]
 pub mod client {
     //! The shell's side

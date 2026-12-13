@@ -10,7 +10,7 @@ use std::{
 
 use fluo_shell_protocol::client::fluo_shell_v1::{self, FluoShellV1};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_output,
@@ -81,6 +81,8 @@ pub(super) struct Recorded {
     pub(super) synced: bool,
     /// The serials of the power menus the compositor asked for.
     pub(super) power_menus: Vec<u32>,
+    /// The shortcuts the shell was told about, and whether each was pressed
+    pub(super) shortcuts: Vec<(String, bool)>,
 }
 
 pub(super) struct Surface {
@@ -359,8 +361,17 @@ impl Dispatch<FluoShellV1, ()> for Recorded {
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let fluo_shell_v1::Event::PowerMenu { serial } = event {
-            state.power_menus.push(serial);
+        match event {
+            fluo_shell_v1::Event::PowerMenu { serial } => state.power_menus.push(serial),
+            fluo_shell_v1::Event::Shortcut {
+                name,
+                state: key_state,
+                ..
+            } => state.shortcuts.push((
+                name,
+                key_state == WEnum::Value(fluo_shell_v1::KeyState::Pressed),
+            )),
+            _ => {}
         }
     }
 }

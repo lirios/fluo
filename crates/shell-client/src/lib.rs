@@ -20,13 +20,13 @@ use std::{
     thread,
 };
 
-use fluo_shell_protocol::client::fluo_shell_v1::{self, FluoShellV1};
+use fluo_shell_protocol::client::fluo_shell_v1::{self, FluoShellV1, KeyState};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
     net::sockopt::socket_peercred,
 };
 use wayland_client::{
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, QueueHandle, WEnum,
     globals::{BindError, GlobalError, GlobalListContents, registry_queue_init},
     protocol::wl_registry::WlRegistry,
 };
@@ -39,11 +39,18 @@ pub const SOCKET_VARIABLE: &str = "FLUO_SHELL_SOCKET";
 pub const COMPOSITOR_VARIABLE: &str = "FLUO_COMPOSITOR_PID";
 
 /// What the compositor asks of the shell
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// Show the power choices, and tell [`Link::power_menu_shown`] with the
     /// serial once they are shown
     PowerMenu { serial: u32 },
+    /// The keys of a shortcut of the shell were pressed or released. `name`
+    /// is the key of the keybindings schema, and `time` is in milliseconds.
+    Shortcut {
+        name: String,
+        pressed: bool,
+        time: u32,
+    },
 }
 
 #[derive(Debug)]
@@ -191,11 +198,21 @@ impl<F: FnMut(Event) -> bool> Dispatch<FluoShellV1, ()> for State<F> {
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
+        let event = match event {
+            fluo_shell_v1::Event::PowerMenu { serial } => Event::PowerMenu { serial },
+            fluo_shell_v1::Event::Shortcut {
+                name,
+                state: key_state,
+                time,
+            } => Event::Shortcut {
+                name,
+                pressed: key_state == WEnum::Value(KeyState::Pressed),
+                time,
+            },
+            _ => return,
+        };
         // What came with the one that said no is not heard either
-        if let fluo_shell_v1::Event::PowerMenu { serial } = event
-            && !state.done
-            && !(state.on_event)(Event::PowerMenu { serial })
-        {
+        if !state.done && !(state.on_event)(event) {
             state.done = true;
         }
     }
@@ -260,11 +277,11 @@ mod tests {
         }
     }
 
-    /// Serves one client in a thread, and asks it for `serials` once it is bound
+    /// Serves one client in a thread, and sends it `asks` once it is bound
     fn serve(
         socket: UnixStream,
         offer: bool,
-        serials: Vec<u32>,
+        asks: Vec<Event>,
     ) -> (Arc<Mutex<Vec<u32>>>, mpsc::Sender<()>) {
         let shown = Arc::new(Mutex::new(Vec::new()));
         let (stop, stopped) = mpsc::channel::<()>();
@@ -288,8 +305,22 @@ mod tests {
             while stopped.try_recv().is_err() {
                 display.dispatch_clients(&mut state).unwrap();
                 if !asked && let Some(link) = state.links.first() {
-                    for serial in &serials {
-                        link.power_menu(*serial);
+                    for ask in &asks {
+                        match ask {
+                            Event::PowerMenu { serial } => link.power_menu(*serial),
+                            Event::Shortcut {
+                                name,
+                                pressed,
+                                time,
+                            } => {
+                                let state = if *pressed {
+                                    server_protocol::KeyState::Pressed
+                                } else {
+                                    server_protocol::KeyState::Released
+                                };
+                                link.shortcut(name.clone(), state, *time);
+                            }
+                        }
                     }
                     asked = true;
                 }
@@ -307,7 +338,11 @@ mod tests {
     #[test]
     fn the_compositor_asks_and_the_shell_answers() {
         let (server, client) = UnixStream::pair().unwrap();
-        let (shown, _stop) = serve(server, true, vec![7, 8]);
+        let asks = vec![
+            Event::PowerMenu { serial: 7 },
+            Event::PowerMenu { serial: 8 },
+        ];
+        let (shown, _stop) = serve(server, true, asks);
         let (events, heard) = mpsc::channel();
         let link = Link::connect(client, move |event| events.send(event).is_ok()).unwrap();
 
@@ -326,6 +361,23 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_hears_of_its_shortcuts() {
+        let (server, client) = UnixStream::pair().unwrap();
+        let shortcut = |pressed, time| Event::Shortcut {
+            name: "volume-up".into(),
+            pressed,
+            time,
+        };
+        let asks = vec![shortcut(true, 10), shortcut(false, 20)];
+        let (_shown, _stop) = serve(server, true, asks);
+        let (events, heard) = mpsc::channel();
+        let _link = Link::connect(client, move |event| events.send(event).is_ok()).unwrap();
+
+        assert_eq!(wait_for(&heard), shortcut(true, 10));
+        assert_eq!(wait_for(&heard), shortcut(false, 20));
+    }
+
+    #[test]
     fn a_compositor_that_does_not_offer_the_link_is_an_error() {
         let (server, client) = UnixStream::pair().unwrap();
         let (_shown, _stop) = serve(server, false, vec![]);
@@ -336,7 +388,11 @@ mod tests {
     #[test]
     fn nothing_listening_ends_the_thread() {
         let (server, client) = UnixStream::pair().unwrap();
-        let (_shown, _stop) = serve(server, true, vec![1, 2]);
+        let asks = vec![
+            Event::PowerMenu { serial: 1 },
+            Event::PowerMenu { serial: 2 },
+        ];
+        let (_shown, _stop) = serve(server, true, asks);
         let (calls, called) = mpsc::channel();
         let _link = Link::connect(client, move |_| {
             calls.send(()).unwrap();

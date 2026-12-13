@@ -72,6 +72,9 @@ pub(crate) fn run<B: 'static>(
     redraw(&mut runtime);
     let signal = event_loop.get_signal();
     event_loop.run(None, &mut runtime, |runtime| {
+        if runtime.aurora.quit {
+            signal.stop();
+        }
         if std::mem::take(&mut runtime.redraw) {
             redraw(runtime);
         }

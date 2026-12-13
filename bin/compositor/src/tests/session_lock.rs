@@ -267,6 +267,42 @@ fn unlocking_the_way_qt_does_keeps_the_client_connected() {
 }
 
 #[test]
+fn shortcuts_are_the_lock_screens_keys_while_locked() {
+    let mut harness = Harness::shell();
+    let (_lock, _surface, _role) = lock(&mut harness);
+
+    harness.shortcut(KEY_META, KEY_L);
+    assert!(harness.client.recorded.shortcuts.is_empty());
+    assert!(harness.client.recorded.keys.contains(&KEY_L));
+}
+
+#[test]
+fn the_release_of_a_shortcut_follows_its_press_onto_the_lock_screen() {
+    let mut harness = Harness::shell();
+    harness.key(KEY_META, KeyState::Pressed);
+    harness.key(KEY_L, KeyState::Pressed);
+    let (_lock, _surface, _role) = lock(&mut harness);
+    harness.key(KEY_L, KeyState::Released);
+    harness.roundtrip();
+
+    let lock_screen = |pressed| ("lock-screen".to_owned(), pressed);
+    assert_eq!(
+        harness.client.recorded.shortcuts,
+        [lock_screen(true), lock_screen(false)]
+    );
+    assert!(!harness.client.recorded.keys.contains(&KEY_L));
+}
+
+#[test]
+fn ctrl_alt_backspace_works_on_the_lock_screen() {
+    let mut harness = Harness::shell();
+    let (_lock, _surface, _role) = lock(&mut harness);
+
+    console_key(&mut harness, KEY_BACKSPACE);
+    assert!(harness.aurora.quit);
+}
+
+#[test]
 fn only_the_shell_can_bind_the_link() {
     assert!(Harness::shell().client.has_shell_link());
     assert!(!Harness::new().client.has_shell_link());

@@ -1,0 +1,535 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A trigger is modifiers (Super, Ctrl, Alt, Shift) and one XKB keysym name,
+  joined by "+", such as Super+Tab. Keysym names are case-sensitive, so
+  letters are lowercase: Super+d.
+-->
+<schemalist gettext-domain="liri">
+  <schema id="io.liri.fluo.keybindings" path="/io/liri/fluo/keybindings/">
+    <key name="switch-to-workspace-1" type="stringlist">
+      <default>
+        <item>Super+Home</item>
+        <item>Super+F1</item>
+      </default>
+      <summary>Switch to workspace 1</summary>
+    </key>
+    <key name="switch-to-workspace-2" type="stringlist">
+      <default>
+        <item>Super+F2</item>
+      </default>
+      <summary>Switch to workspace 2</summary>
+    </key>
+    <key name="switch-to-workspace-3" type="stringlist">
+      <default>
+        <item>Super+F3</item>
+      </default>
+      <summary>Switch to workspace 3</summary>
+    </key>
+    <key name="switch-to-workspace-4" type="stringlist">
+      <default>
+        <item>Super+F4</item>
+      </default>
+      <summary>Switch to workspace 4</summary>
+    </key>
+    <key name="switch-to-workspace-5" type="stringlist">
+      <default>
+        <item>Super+F5</item>
+      </default>
+      <summary>Switch to workspace 5</summary>
+    </key>
+    <key name="switch-to-workspace-6" type="stringlist">
+      <default>
+        <item>Super+F6</item>
+      </default>
+      <summary>Switch to workspace 6</summary>
+    </key>
+    <key name="switch-to-workspace-7" type="stringlist">
+      <default>
+        <item>Super+F7</item>
+      </default>
+      <summary>Switch to workspace 7</summary>
+    </key>
+    <key name="switch-to-workspace-8" type="stringlist">
+      <default>
+        <item>Super+F8</item>
+      </default>
+      <summary>Switch to workspace 8</summary>
+    </key>
+    <key name="switch-to-workspace-9" type="stringlist">
+      <default>
+        <item>Super+F9</item>
+      </default>
+      <summary>Switch to workspace 9</summary>
+    </key>
+    <key name="switch-to-workspace-10" type="stringlist">
+      <default>
+        <item>Super+F10</item>
+      </default>
+      <summary>Switch to workspace 10</summary>
+    </key>
+    <key name="switch-to-workspace-11" type="stringlist">
+      <default>
+        <item>Super+F11</item>
+      </default>
+      <summary>Switch to workspace 11</summary>
+    </key>
+    <key name="switch-to-workspace-12" type="stringlist">
+      <default>
+        <item>Super+F12</item>
+      </default>
+      <summary>Switch to workspace 12</summary>
+    </key>
+    <key name="switch-to-workspace-left" type="stringlist">
+      <default>
+        <item>Ctrl+Alt+Left</item>
+      </default>
+      <summary>Switch to workspace left</summary>
+    </key>
+    <key name="switch-to-workspace-right" type="stringlist">
+      <default>
+        <item>Ctrl+Alt+Right</item>
+      </default>
+      <summary>Switch to workspace right</summary>
+    </key>
+    <key name="switch-to-workspace-up" type="stringlist">
+      <default>
+        <item>Super+Prior</item>
+        <item>Ctrl+Alt+Up</item>
+      </default>
+      <summary>Switch to workspace above</summary>
+    </key>
+    <key name="switch-to-workspace-down" type="stringlist">
+      <default>
+        <item>Super+Next</item>
+        <item>Ctrl+Alt+Down</item>
+      </default>
+      <summary>Switch to workspace below</summary>
+    </key>
+    <key name="switch-to-workspace-last" type="stringlist">
+      <default>
+        <item>Super+End</item>
+      </default>
+      <summary>Switch to last workspace</summary>
+    </key>
+    <key name="switch-windows" type="stringlist">
+      <default>
+        <item>Super+Tab</item>
+        <item>Alt+Tab</item>
+      </default>
+      <summary>Switch windows</summary>
+    </key>
+    <key name="switch-windows-backward" type="stringlist">
+      <default>
+        <item>Super+Shift+Tab</item>
+        <item>Alt+Shift+Tab</item>
+      </default>
+      <summary>Reverse switch windows</summary>
+    </key>
+    <key name="show-desktop" type="stringlist">
+      <default>
+        <item>Super+d</item>
+      </default>
+      <summary>Hide all normal windows</summary>
+    </key>
+    <key name="present-windows" type="stringlist">
+      <default>
+        <item>Super+s</item>
+        <item>XF86LaunchA</item>
+      </default>
+      <summary>Present all windows in a grid layout</summary>
+    </key>
+    <key name="main-menu" type="stringlist">
+      <default>
+        <item>Super+space</item>
+        <item>XF86LaunchB</item>
+        <item>XF86AppSelect</item>
+      </default>
+      <summary>Show the main menu</summary>
+    </key>
+    <key name="activate-window-menu" type="stringlist">
+      <default>
+        <item>Alt+space</item>
+      </default>
+      <summary>Activate the window menu</summary>
+    </key>
+    <key name="toggle-fullscreen" type="stringlist">
+      <default>
+        <item>Super+f</item>
+      </default>
+      <summary>Toggle fullscreen mode</summary>
+    </key>
+    <key name="toggle-maximized" type="stringlist">
+      <default>
+        <item>Super+m</item>
+        <item>Alt+F10</item>
+      </default>
+      <summary>Toggle maximization state</summary>
+    </key>
+    <key name="toggle-above" type="stringlist">
+      <default/>
+      <summary>Toggle window always appearing on top</summary>
+    </key>
+    <key name="maximize" type="stringlist">
+      <default>
+        <item>Super+Up</item>
+      </default>
+      <summary>Maximize window</summary>
+    </key>
+    <key name="unmaximize" type="stringlist">
+      <default>
+        <item>Super+Down</item>
+        <item>Alt+F5</item>
+      </default>
+      <summary>Restore window</summary>
+    </key>
+    <key name="tile-left" type="stringlist">
+      <default>
+        <item>Super+Left</item>
+      </default>
+      <summary>Tile window to the left half of the screen</summary>
+    </key>
+    <key name="tile-right" type="stringlist">
+      <default>
+        <item>Super+Right</item>
+      </default>
+      <summary>Tile window to the right half of the screen</summary>
+    </key>
+    <key name="toggle-shaded" type="stringlist">
+      <default/>
+      <summary>Toggle shaded state</summary>
+    </key>
+    <key name="minimize" type="stringlist">
+      <default>
+        <item>Super+h</item>
+      </default>
+      <summary>Minimize window</summary>
+    </key>
+    <key name="close" type="stringlist">
+      <default>
+        <item>Alt+F4</item>
+        <item>Super+q</item>
+      </default>
+      <summary>Close window</summary>
+    </key>
+    <key name="begin-move" type="stringlist">
+      <default>
+        <item>Alt+F7</item>
+      </default>
+      <summary>Move window</summary>
+    </key>
+    <key name="begin-resize" type="stringlist">
+      <default>
+        <item>Alt+F8</item>
+      </default>
+      <summary>Resize window</summary>
+    </key>
+    <key name="toggle-on-all-workspaces" type="stringlist">
+      <default/>
+      <summary>Toggle window on all workspaces or one</summary>
+    </key>
+    <key name="move-to-workspace-1" type="stringlist">
+      <default>
+        <item>Super+Shift+1</item>
+      </default>
+      <summary>Move window to workspace 1</summary>
+    </key>
+    <key name="move-to-workspace-2" type="stringlist">
+      <default>
+        <item>Super+Shift+2</item>
+      </default>
+      <summary>Move window to workspace 2</summary>
+    </key>
+    <key name="move-to-workspace-3" type="stringlist">
+      <default>
+        <item>Super+Shift+3</item>
+      </default>
+      <summary>Move window to workspace 3</summary>
+    </key>
+    <key name="move-to-workspace-4" type="stringlist">
+      <default>
+        <item>Super+Shift+4</item>
+      </default>
+      <summary>Move window to workspace 4</summary>
+    </key>
+    <key name="move-to-workspace-5" type="stringlist">
+      <default>
+        <item>Super+Shift+5</item>
+      </default>
+      <summary>Move window to workspace 5</summary>
+    </key>
+    <key name="move-to-workspace-6" type="stringlist">
+      <default>
+        <item>Super+Shift+6</item>
+      </default>
+      <summary>Move window to workspace 6</summary>
+    </key>
+    <key name="move-to-workspace-7" type="stringlist">
+      <default>
+        <item>Super+Shift+7</item>
+      </default>
+      <summary>Move window to workspace 7</summary>
+    </key>
+    <key name="move-to-workspace-8" type="stringlist">
+      <default>
+        <item>Super+Shift+8</item>
+      </default>
+      <summary>Move window to workspace 8</summary>
+    </key>
+    <key name="move-to-workspace-9" type="stringlist">
+      <default>
+        <item>Super+Shift+9</item>
+      </default>
+      <summary>Move window to workspace 9</summary>
+    </key>
+    <key name="move-to-workspace-10" type="stringlist">
+      <default>
+        <item>Super+Shift+0</item>
+      </default>
+      <summary>Move window to workspace 10</summary>
+    </key>
+    <key name="move-to-workspace-11" type="stringlist">
+      <default/>
+      <summary>Move window to workspace 11</summary>
+    </key>
+    <key name="move-to-workspace-12" type="stringlist">
+      <default/>
+      <summary>Move window to workspace 12</summary>
+    </key>
+    <key name="move-to-workspace-last" type="stringlist">
+      <default>
+        <item>Super+Shift+End</item>
+      </default>
+      <summary>Move window to last workspace</summary>
+    </key>
+    <key name="move-to-workspace-left" type="stringlist">
+      <default>
+        <item>Super+Shift+Left</item>
+      </default>
+      <summary>Move window one workspace to the left</summary>
+    </key>
+    <key name="move-to-workspace-right" type="stringlist">
+      <default>
+        <item>Super+Shift+Right</item>
+      </default>
+      <summary>Move window one workspace to the right</summary>
+    </key>
+    <key name="move-to-workspace-up" type="stringlist">
+      <default>
+        <item>Super+Shift+Up</item>
+      </default>
+      <summary>Move window one workspace up</summary>
+    </key>
+    <key name="move-to-workspace-down" type="stringlist">
+      <default>
+        <item>Super+Shift+Down</item>
+      </default>
+      <summary>Move window one workspace down</summary>
+    </key>
+    <key name="move-to-monitor-left" type="stringlist">
+      <default>
+        <item>Super+Alt+Left</item>
+      </default>
+      <summary>Move window to the next monitor on the left</summary>
+    </key>
+    <key name="move-to-monitor-right" type="stringlist">
+      <default>
+        <item>Super+Alt+Right</item>
+      </default>
+      <summary>Move window to the next monitor on the right</summary>
+    </key>
+    <key name="move-to-monitor-up" type="stringlist">
+      <default>
+        <item>Super+Alt+Up</item>
+      </default>
+      <summary>Move window to the next monitor above</summary>
+    </key>
+    <key name="move-to-monitor-down" type="stringlist">
+      <default>
+        <item>Super+Alt+Down</item>
+      </default>
+      <summary>Move window to the next monitor below</summary>
+    </key>
+    <key name="raise-or-lower" type="stringlist">
+      <default/>
+      <summary>Raise window if covered, otherwise lower it</summary>
+    </key>
+    <key name="raise" type="stringlist">
+      <default/>
+      <summary>Raise window above other windows</summary>
+    </key>
+    <key name="lower" type="stringlist">
+      <default/>
+      <summary>Lower window below other windows</summary>
+    </key>
+    <key name="maximize-vertically" type="stringlist">
+      <default/>
+      <summary>Maximize window vertically</summary>
+    </key>
+    <key name="maximize-horizontally" type="stringlist">
+      <default/>
+      <summary>Maximize window horizontally</summary>
+    </key>
+    <key name="move-to-corner-nw" type="stringlist">
+      <default/>
+      <summary>Move window to top left corner</summary>
+    </key>
+    <key name="move-to-corner-ne" type="stringlist">
+      <default/>
+      <summary>Move window to top right corner</summary>
+    </key>
+    <key name="move-to-corner-sw" type="stringlist">
+      <default/>
+      <summary>Move window to bottom left corner</summary>
+    </key>
+    <key name="move-to-corner-se" type="stringlist">
+      <default/>
+      <summary>Move window to bottom right corner</summary>
+    </key>
+    <key name="move-to-side-n" type="stringlist">
+      <default/>
+      <summary>Move window to top edge of screen</summary>
+    </key>
+    <key name="move-to-side-s" type="stringlist">
+      <default/>
+      <summary>Move window to bottom edge of screen</summary>
+    </key>
+    <key name="move-to-side-e" type="stringlist">
+      <default/>
+      <summary>Move window to right side of screen</summary>
+    </key>
+    <key name="move-to-side-w" type="stringlist">
+      <default/>
+      <summary>Move window to left side of screen</summary>
+    </key>
+    <key name="move-to-center" type="stringlist">
+      <default/>
+      <summary>Move window to center of screen</summary>
+    </key>
+    <key name="always-on-top" type="stringlist">
+      <default/>
+      <summary>Toggle window to be always on top</summary>
+      <description>Set or unset window to appear always on top.</description>
+    </key>
+    <key name="power-off" type="stringlist">
+      <default>
+        <item>Ctrl+Alt+Delete</item>
+      </default>
+      <summary>Power off</summary>
+      <description>Show the power off confirmation dialog</description>
+    </key>
+    <key name="lock-screen" type="stringlist">
+      <default>
+        <item>Super+l</item>
+      </default>
+      <summary>Lock the screen</summary>
+    </key>
+    <key name="run-command" type="stringlist">
+      <default>
+        <item>Alt+F2</item>
+      </default>
+      <summary>Run a command</summary>
+      <description>Run an arbitrary shell command</description>
+    </key>
+    <key name="screenshot" type="stringlist">
+      <default>
+        <item>Print</item>
+        <item>XF86Tools</item>
+      </default>
+      <summary>Take a screenshot</summary>
+      <description>Capture the screens and save into a picture</description>
+    </key>
+    <key name="active-window-screenshot" type="stringlist">
+      <default>
+        <item>Super+Print</item>
+      </default>
+      <summary>Take a screenshot of the active window</summary>
+      <description>Capture the active window and save into a picture</description>
+    </key>
+    <key name="window-screenshot" type="stringlist">
+      <default>
+        <item>Alt+Print</item>
+      </default>
+      <summary>Take a screenshot of a window</summary>
+      <description>Capture a window and save into a picture</description>
+    </key>
+    <key name="area-screenshot" type="stringlist">
+      <default>
+        <item>Shift+Print</item>
+        <item>XF86SelectiveScreenshot</item>
+      </default>
+      <summary>Take a screenshot of an area</summary>
+      <description>Capture an area of the screen and save into a picture</description>
+    </key>
+    <key name="screenshot-clip" type="stringlist">
+      <default>
+        <item>Ctrl+Print</item>
+      </default>
+      <summary>Copy a screenshot to clipboard</summary>
+      <description>Capture the screens and copy to clipboard</description>
+    </key>
+    <key name="active-window-screenshot-clip" type="stringlist">
+      <default>
+        <item>Ctrl+Super+Print</item>
+      </default>
+      <summary>Copy a screenshot of the active window to clipboard</summary>
+      <description>Capture the active window and copy to clipboard</description>
+    </key>
+    <key name="window-screenshot-clip" type="stringlist">
+      <default>
+        <item>Ctrl+Alt+Print</item>
+      </default>
+      <summary>Copy a screenshot of a window to clipboard</summary>
+      <description>Capture a window and copy to clipboard</description>
+    </key>
+    <key name="area-screenshot-clip" type="stringlist">
+      <default>
+        <item>Ctrl+Shift+Print</item>
+      </default>
+      <summary>Copy a screenshot of an area to clipboard</summary>
+      <description>Capture an area of the screen and copy to clipboard</description>
+    </key>
+    <key name="screencast" type="stringlist">
+      <default>
+        <item>Ctrl+Shift+Alt+r</item>
+      </default>
+      <summary>Record a short video of the screen</summary>
+      <description>Record a short video of the screen and save into a file</description>
+    </key>
+    <key name="volume-mute" type="stringlist">
+      <default>
+        <item>XF86AudioMute</item>
+      </default>
+      <summary>Mute volume</summary>
+    </key>
+    <key name="volume-up" type="stringlist">
+      <default>
+        <item>XF86AudioRaiseVolume</item>
+      </default>
+      <summary>Increase volume</summary>
+    </key>
+    <key name="volume-down" type="stringlist">
+      <default>
+        <item>XF86AudioLowerVolume</item>
+      </default>
+      <summary>Decrease volume</summary>
+    </key>
+    <key name="media-play" type="stringlist">
+      <default>
+        <item>XF86AudioPlay</item>
+      </default>
+      <summary>Play media</summary>
+    </key>
+    <key name="media-previous" type="stringlist">
+      <default>
+        <item>XF86AudioPrev</item>
+      </default>
+      <summary>Go to the previous track</summary>
+    </key>
+    <key name="media-next" type="stringlist">
+      <default>
+        <item>XF86AudioNext</item>
+      </default>
+      <summary>Go to the next track</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -8,7 +8,7 @@
 //! and does not wait for ever for an answer: the caller says what to do
 //! instead when there is none.
 
-use fluo_shell_protocol::server::fluo_shell_v1::{self, FluoShellV1};
+use fluo_shell_protocol::server::fluo_shell_v1::{self, FluoShellV1, KeyState};
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::ClientId,
 };
@@ -53,6 +53,22 @@ impl Aurora {
         self.shell_link.power_menu = Some(serial);
         link.power_menu(serial);
         Some(serial)
+    }
+
+    /// Tells the shell that the keys of one of its shortcuts, named after the
+    /// settings key, were pressed or released. Returns whether there is a
+    /// shell to tell.
+    pub(crate) fn send_shortcut(&mut self, name: &str, pressed: bool, time: u32) -> bool {
+        let Some(link) = self.shell_link.current() else {
+            return false;
+        };
+        let state = if pressed {
+            KeyState::Pressed
+        } else {
+            KeyState::Released
+        };
+        link.shortcut(name.to_owned(), state, time);
+        true
     }
 
     /// Whether the shell has not yet said that it showed the power menu of

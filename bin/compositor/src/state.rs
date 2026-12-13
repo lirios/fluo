@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{collections::HashSet, error::Error};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+};
 
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, input::TouchSlot},
@@ -28,6 +31,7 @@ use smithay::{
 use crate::{
     handlers::{SessionLock, ShellLink, WlrForeignToplevelState, lock_manager},
     input::{BackendRequest, PointerState, Switcher},
+    keybindings::Bindings,
     window::Window,
 };
 
@@ -59,8 +63,13 @@ pub(crate) struct Aurora {
     pub(crate) pointer: PointerState,
     pub(crate) cursor_status: CursorImageStatus,
     pub(crate) dnd_icon: Option<WlSurface>,
-    /// Keys taken by shortcuts, whose release is also kept from clients.
-    pub(crate) suppressed_keys: HashSet<Keycode>,
+    /// Keys taken by shortcuts, whose release is also kept from clients, with
+    /// the name of the shortcut when the shell is to hear of the release.
+    pub(crate) suppressed_keys: HashMap<Keycode, Option<&'static str>>,
+    /// What the desktop's shortcuts do, from the settings.
+    pub(crate) bindings: Bindings,
+    /// A key asked to end the compositor.
+    pub(crate) quit: bool,
     /// Fingers currently on the screen.
     pub(crate) touch_slots: HashSet<TouchSlot>,
     /// An exclusive layer surface holds the keyboard.
@@ -105,7 +114,9 @@ impl Aurora {
             pointer: PointerState::default(),
             cursor_status: CursorImageStatus::default_named(),
             dnd_icon: None,
-            suppressed_keys: HashSet::new(),
+            suppressed_keys: HashMap::new(),
+            bindings: Bindings::default(),
+            quit: false,
             touch_slots: HashSet::new(),
             layer_has_focus: false,
             lock: None,

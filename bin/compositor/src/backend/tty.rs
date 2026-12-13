@@ -62,6 +62,7 @@ use self::{
 use crate::{
     cursor::Cursors,
     input::{BackendRequest, PowerKey},
+    keybindings,
     logind::{self, Outcome, Request},
     power::{self, Act, Policy, PowerPress, Settings},
     ready::Ready,
@@ -289,6 +290,7 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
     }
 
     let socket_name = runtime::register_wayland(&event_loop, &display)?;
+    keybindings::watch(&handle, &mut aurora);
     let runtime = Runtime::new(tty, display, aurora);
     let signal = event_loop.get_signal();
 

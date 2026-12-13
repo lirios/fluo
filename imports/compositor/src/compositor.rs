@@ -7,10 +7,16 @@ use core::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
 use fluo_shell_client::{Event, Link};
 
 #[cxx_qt::bridge]
 pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
     extern "RustQt" {
         /// The shell's private link to the compositor, which asks it for the
         /// user interface that only the shell has.
@@ -29,6 +35,12 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "powerMenuRequested"]
         fn power_menu_requested(self: Pin<&mut Compositor>);
+
+        /// The keys of a shortcut that the shell acts on were pressed or
+        /// released. `name` is the key of the `io.liri.fluo.keybindings`
+        /// settings, such as `lock-screen`, and `time` is in milliseconds.
+        #[qsignal]
+        fn shortcut(self: Pin<&mut Compositor>, name: QString, pressed: bool, time: u32);
     }
 
     impl cxx_qt::Initialize for Compositor {}
@@ -53,12 +65,20 @@ impl cxx_qt::Initialize for qobject::Compositor {
             // Qt's thread shows it, and then answers: an answer says that the
             // user interface is not stuck
             thread
-                .queue(move |mut compositor| {
-                    let Event::PowerMenu { serial } = event;
-                    compositor.as_mut().power_menu_requested();
-                    if let Some(link) = answer.lock().unwrap().as_ref() {
-                        link.power_menu_shown(serial);
+                .queue(move |mut compositor| match event {
+                    Event::PowerMenu { serial } => {
+                        compositor.as_mut().power_menu_requested();
+                        if let Some(link) = answer.lock().unwrap().as_ref() {
+                            link.power_menu_shown(serial);
+                        }
                     }
+                    Event::Shortcut {
+                        name,
+                        pressed,
+                        time,
+                    } => compositor
+                        .as_mut()
+                        .shortcut(QString::from(&name), pressed, time),
                 })
                 .is_ok()
         });

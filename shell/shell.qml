@@ -11,6 +11,7 @@ import qs.Modules.Notifications
 import qs.Modules.Portal
 import qs.Modules.Power
 import qs.Modules.Shelf
+import qs.Modules.Shortcuts
 
 ShellRoot {
     PopupCatcher {
@@ -30,4 +31,6 @@ ShellRoot {
     AppChooserDialog {}
 
     Lock {}
+
+    Shortcuts {}
 }

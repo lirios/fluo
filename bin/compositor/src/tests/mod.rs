@@ -6,6 +6,7 @@
 mod client;
 mod input;
 mod session_lock;
+mod shortcuts;
 
 use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
 
@@ -28,6 +29,7 @@ use self::{
 use crate::{
     handlers::ClientState,
     input::{BackendRequest, PowerKey},
+    keybindings::Bindings,
     state::Aurora,
     window::{
         Layout, Window, animation,
@@ -36,7 +38,18 @@ use crate::{
 };
 
 const LEFT: u32 = 0x110;
+const KEY_BACKSPACE: u32 = 14;
 const KEY_TAB: u32 = 15;
+const KEY_Q: u32 = 16;
+const KEY_J: u32 = 36;
+const KEY_L: u32 = 38;
+const KEY_SHIFT: u32 = 42;
+const KEY_M: u32 = 50;
+const KEY_UP: u32 = 103;
+const KEY_DOWN: u32 = 108;
+const KEY_SCALE: u32 = 120;
+const KEY_DASHBOARD: u32 = 204;
+const KEY_ALL_APPLICATIONS: u32 = 580;
 const KEY_CTRL: u32 = 29;
 const KEY_A: u32 = 30;
 const KEY_ALT: u32 = 56;
@@ -70,6 +83,7 @@ impl Harness {
     fn with_client(client_state: ClientState) -> Self {
         let display = Display::new().unwrap();
         let mut aurora = Aurora::new(&display.handle()).unwrap();
+        aurora.bindings = Bindings::installed(&[]);
         let output = Output::new(
             "test".into(),
             PhysicalProperties {

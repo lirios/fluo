@@ -136,9 +136,15 @@ or select Fluo in a display manager. Ctrl+Alt+F1 to F12 switch consoles.
 ### Run from a terminal
 
 Start the compositor from the repository root. It starts Quickshell from
-`./shell`, or from `$FLUO_SHELL_PATH` if set:
+`./shell`, or from `$FLUO_SHELL_PATH` if set.
+
+The settings schemas must be installed, or there are no keyboard shortcuts. To
+use the ones of the source tree, compile them with `settei-compile-schemas`,
+which comes with settei, and point `SETTEI_SCHEMA_DIR` at the result:
 
 ```sh
+settei-compile-schemas --strict --targetdir build/schemas data/settings
+export SETTEI_SCHEMA_DIR="$PWD/build/schemas"
 export QML_IMPORT_PATH="$PWD/build/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 cargo run -p fluo-compositor
 ```
@@ -217,16 +223,23 @@ the client's protocol.
 | --- | --- |
 | Alt+Tab or Super+Tab (with Shift to go back) | Switch windows |
 | Alt+F4 or Super+Q | Close |
-| Super+Up or Super+M | Maximize or restore |
-| Super+Down | Leave fullscreen, restore, or minimize |
+| Super+Up | Maximize |
+| Super+M or Alt+F10 | Maximize or restore |
+| Super+Down or Alt+F5 | Leave fullscreen, restore, or minimize |
 | Super+Left, Super+Right | Tile to half the screen |
 | Super+F | Fullscreen |
 | Super+H | Minimize |
+| Super+Space or Launchpad | Main menu |
+| Super+L | Lock the screen |
+| Ctrl+Alt+Delete | Power off, after asking |
+| Volume and media keys | Volume and media players |
+| Ctrl+Alt+Backspace | End the session at once |
 | Super+left drag, Super+right drag | Move, resize |
 | Double click on a titlebar | Maximize or restore |
 
-When Fluo runs nested, the host desktop may keep some of these shortcuts for
-itself.
+The keyboard shortcuts, other than Ctrl+Alt+Backspace, can be changed in the
+settings: see [keybindings](docs/architecture/keybindings.md). When Fluo runs
+nested, the host desktop may keep some of these shortcuts for itself.
 
 ### Shell design
 

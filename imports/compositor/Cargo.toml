@@ -19,6 +19,7 @@ doctest = false
 [dependencies]
 cxx = "1"
 cxx-qt = "0.10"
+cxx-qt-lib = "0.10"
 fluo-shell-client = { path = "../../crates/shell-client" }
 
 [build-dependencies]

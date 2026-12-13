@@ -13,27 +13,19 @@ use fluo_backlight::Step;
 
 use super::{BackendRequest, PowerKey};
 use crate::{
+    keybindings::{Action, Modifiers, Target},
     state::Aurora,
     window::{Layout, Window},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    SwitchWindow { backwards: bool },
-    Close,
-    ToggleMaximized,
-    ToggleFullscreen,
-    Minimize,
-    Restore,
-    TileLeft,
-    TileRight,
-}
-
-/// An in-progress window switch, which lasts while the modifier is held.
+/// An in-progress window switch, which lasts while a modifier of the shortcut
+/// that started it is held.
 pub(crate) struct Switcher {
     /// Windows from the most to the least recently used.
     windows: Vec<Window>,
     selected: usize,
+    /// The modifiers of the last shortcut that moved the selection
+    held: Modifiers,
     /// Windows restored only to preview the selected one.
     previewed: Vec<Window>,
 }
@@ -56,6 +48,12 @@ fn power_key(code: Keycode) -> Option<PowerKey> {
     }
 }
 
+/// Whether these are the modifiers of Ctrl+Alt+BackSpace, which ends the
+/// compositor.
+fn is_abort(modifiers: &ModifiersState) -> bool {
+    modifiers.ctrl && modifiers.alt && !modifiers.logo && !modifiers.shift
+}
+
 /// Keys for what only the backend can do. Ctrl+Alt+F1 to F12 produce the
 /// keysyms that switch virtual terminals.
 fn backend_request(key: Keysym) -> Option<BackendRequest> {
@@ -70,35 +68,6 @@ fn backend_request(key: Keysym) -> Option<BackendRequest> {
     }
 }
 
-fn shortcut(modifiers: &ModifiersState, key: Keysym) -> Option<Action> {
-    let backwards = modifiers.shift;
-    if modifiers.ctrl {
-        return None;
-    }
-    if modifiers.alt && !modifiers.logo {
-        return match key {
-            Keysym::Tab => Some(Action::SwitchWindow { backwards }),
-            Keysym::F4 => Some(Action::Close),
-            _ => None,
-        };
-    }
-    if modifiers.logo && !modifiers.alt {
-        return match key {
-            Keysym::Tab => Some(Action::SwitchWindow { backwards }),
-            Keysym::q => Some(Action::Close),
-            Keysym::f => Some(Action::ToggleFullscreen),
-            Keysym::m => Some(Action::ToggleMaximized),
-            Keysym::h => Some(Action::Minimize),
-            Keysym::Up => Some(Action::ToggleMaximized),
-            Keysym::Down => Some(Action::Restore),
-            Keysym::Left => Some(Action::TileLeft),
-            Keysym::Right => Some(Action::TileRight),
-            _ => None,
-        };
-    }
-    None
-}
-
 impl Aurora {
     pub(super) fn keyboard_key<B: InputBackend>(&mut self, event: B::KeyboardKeyEvent) {
         self.key(event.key_code(), event.state(), event.time_msec());
@@ -106,7 +75,7 @@ impl Aurora {
 
     fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
         let keyboard = self.seat.get_keyboard().unwrap();
-        let action = keyboard.input::<Option<Action>, _>(
+        let action = keyboard.input::<Option<(Action, Modifiers)>, _>(
             self,
             code,
             state,
@@ -115,8 +84,11 @@ impl Aurora {
             |aurora, modifiers, handle| {
                 // A client must not see the release of a key whose press it never got
                 if state == KeyState::Released {
-                    if !aurora.suppressed_keys.remove(&code) {
+                    let Some(shortcut) = aurora.suppressed_keys.remove(&code) else {
                         return FilterResult::Forward;
+                    };
+                    if let Some(name) = shortcut {
+                        aurora.send_shortcut(name, false, time);
                     }
                     // How long the power button was held matters
                     if let Some(key) = power_key(code) {
@@ -129,40 +101,60 @@ impl Aurora {
                 // The power keys work on the lock screen too. A key held down
                 // asks once: its repeats arrive while it is still suppressed.
                 if let Some(key) = power_key(code) {
-                    if aurora.suppressed_keys.insert(code) {
+                    if aurora.suppressed_keys.insert(code, None).is_none() {
                         aurora.backend_requests.push(BackendRequest::PowerKey(key));
                     }
                     return FilterResult::Intercept(None);
                 }
                 // Switching away and the backlight work on the lock screen too
                 if let Some(request) = backend_request(handle.modified_sym()) {
-                    aurora.suppressed_keys.insert(code);
+                    aurora.suppressed_keys.insert(code, None);
                     aurora.backend_requests.push(request);
                     return FilterResult::Intercept(None);
                 }
-                // The lock screen and exclusive layer surfaces, such as launchers,
+                let sym = handle.raw_latin_sym_or_raw_current_sym();
+                let held = Modifiers::from(modifiers);
+                // The way out when nothing else answers, which no setting
+                // can take away
+                if sym == Some(Keysym::BackSpace) && is_abort(modifiers) {
+                    aurora.suppressed_keys.insert(code, None);
+                    aurora.quit = true;
+                    return FilterResult::Intercept(None);
+                }
+                // The lock screen and exclusive layer surfaces, such as dialogs,
                 // get every key
                 if aurora.is_locked() || aurora.layer_has_focus {
                     return FilterResult::Forward;
                 }
-                match handle
-                    .raw_latin_sym_or_raw_current_sym()
-                    .and_then(|key| shortcut(modifiers, key))
-                {
-                    Some(action) => {
-                        aurora.suppressed_keys.insert(code);
-                        FilterResult::Intercept(Some(action))
+                let Some(binding) = sym.and_then(|sym| aurora.bindings.get(held, sym)) else {
+                    return FilterResult::Forward;
+                };
+                match binding.target {
+                    Target::Compositor(action) => {
+                        aurora.suppressed_keys.insert(code, None);
+                        FilterResult::Intercept(Some((action, held)))
                     }
-                    None => FilterResult::Forward,
+                    // Without a shell the key stays with the applications
+                    Target::Shell => {
+                        if !aurora.send_shortcut(binding.name, true, time) {
+                            return FilterResult::Forward;
+                        }
+                        aurora.suppressed_keys.insert(code, Some(binding.name));
+                        FilterResult::Intercept(None)
+                    }
                 }
             },
         );
-        if let Some(action) = action.flatten() {
-            self.perform(action);
+        if let Some((action, held)) = action.flatten() {
+            self.perform(action, held);
         }
 
         let modifiers = keyboard.modifier_state();
-        if !modifiers.alt && !modifiers.logo {
+        if self
+            .switcher
+            .as_ref()
+            .is_some_and(|switcher| !switcher.held.any_held(&modifiers))
+        {
             self.finish_switch();
         }
     }
@@ -177,11 +169,11 @@ impl Aurora {
         self.finish_switch();
     }
 
-    fn perform(&mut self, action: Action) {
+    fn perform(&mut self, action: Action, held: Modifiers) {
         if let Action::SwitchWindow { backwards } = action {
             // An open launcher or menu would keep the keyboard
             self.dismiss_popups();
-            self.switch_window(backwards);
+            self.switch_window(backwards, held);
             return;
         }
         let Some(window) = self.active_window() else {
@@ -195,8 +187,9 @@ impl Aurora {
                 let fullscreen = !window.is_fullscreen();
                 self.set_fullscreen(&window, fullscreen);
             }
+            Action::Maximize => self.set_layout(&window, Layout::Maximized),
             Action::Minimize => self.minimize_window(&window),
-            Action::Restore => {
+            Action::Unmaximize => {
                 if window.is_fullscreen() {
                     self.set_fullscreen(&window, false);
                 } else if window.state().layout != Layout::Floating {
@@ -210,7 +203,7 @@ impl Aurora {
         }
     }
 
-    fn switch_window(&mut self, backwards: bool) {
+    fn switch_window(&mut self, backwards: bool, held: Modifiers) {
         let mut switcher = match self.switcher.take() {
             Some(switcher) => switcher,
             None => Switcher {
@@ -222,9 +215,11 @@ impl Aurora {
                     .cloned()
                     .collect(),
                 selected: 0,
+                held,
                 previewed: Vec::new(),
             },
         };
+        switcher.held = held;
         let count = switcher.windows.len();
         if count == 0 {
             return;
@@ -259,33 +254,6 @@ impl Aurora {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn modifiers(alt: bool, logo: bool, shift: bool) -> ModifiersState {
-        ModifiersState {
-            alt,
-            logo,
-            shift,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn alt_tab_switches_in_both_directions() {
-        for shift in [false, true] {
-            assert_eq!(
-                shortcut(&modifiers(true, false, shift), Keysym::Tab),
-                Some(Action::SwitchWindow { backwards: shift })
-            );
-        }
-    }
-
-    #[test]
-    fn plain_keys_reach_clients() {
-        for key in [Keysym::Tab, Keysym::q, Keysym::F4, Keysym::Left] {
-            assert_eq!(shortcut(&modifiers(false, false, false), key), None);
-        }
-        assert_eq!(shortcut(&modifiers(true, false, false), Keysym::q), None);
-    }
 
     #[test]
     fn power_keys_follow_logind_key_codes() {
@@ -323,12 +291,5 @@ mod tests {
         for key in [Keysym::F1, Keysym::XF86_Ungrab, Keysym::a] {
             assert_eq!(backend_request(key), None);
         }
-    }
-
-    #[test]
-    fn control_combinations_reach_clients() {
-        let mut held = modifiers(true, false, false);
-        held.ctrl = true;
-        assert_eq!(shortcut(&held, Keysym::Tab), None);
     }
 }

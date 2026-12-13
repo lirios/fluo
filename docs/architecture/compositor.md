@@ -8,7 +8,8 @@ SPDX-License-Identifier: CC0-1.0
 `fluo-compositor` (`bin/compositor/`) runs in two backends, described in
 [the tty backend](tty-backend.md). This document describes what does not
 depend on the backend: what the power keys and the lid switch do, and the
-settings that say so. The tty backend document describes how it holds the keys
+settings that say so. The keyboard shortcuts are in
+[keybindings](keybindings.md). The tty backend document describes how it holds the keys
 and the lid, and how it turns the built-in screen off.
 
 ## Power keys and the lid switch
