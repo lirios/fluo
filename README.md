@@ -139,11 +139,11 @@ Start the compositor from the repository root. It starts Quickshell from
 `./shell`, or from `$FLUO_SHELL_PATH` if set.
 
 The settings schemas must be installed, or there are no keyboard shortcuts. To
-use the ones of the source tree, compile them with `settei-compile-schemas`,
-which comes with settei, and point `SETTEI_SCHEMA_DIR` at the result:
+use the ones of the source tree, compile them and point `SETTEI_SCHEMA_DIR` at
+the result, as the VS Code tasks do:
 
 ```sh
-settei-compile-schemas --strict --targetdir build/schemas data/settings
+cargo run -p fluo-compositor --example compile-schemas -- data/settings build/schemas
 export SETTEI_SCHEMA_DIR="$PWD/build/schemas"
 export QML_IMPORT_PATH="$PWD/build/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 cargo run -p fluo-compositor

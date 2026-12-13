@@ -2,14 +2,35 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Fluo: Compile settings schemas",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "run",
+        "-p",
+        "fluo-compositor",
+        "--example",
+        "compile-schemas",
+        "--",
+        "data/settings",
+        "build/schemas"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
       "label": "Fluo: Run compositor",
       "type": "process",
       "command": "cargo",
       "args": ["run", "-p", "fluo-compositor"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+        "env": {
+          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+        }
       },
+      "dependsOn": "Fluo: Compile settings schemas",
       "problemMatcher": []
     },
     {
@@ -19,8 +40,12 @@
       "args": ["run", "-p", "fluo-session"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+        "env": {
+          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+        }
       },
+      "dependsOn": "Fluo: Compile settings schemas",
       "problemMatcher": []
     },
     {
