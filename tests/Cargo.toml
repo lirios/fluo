@@ -42,6 +42,11 @@ path = "dialogs.rs"
 harness = false
 
 [[test]]
+name = "polkit"
+path = "polkit.rs"
+harness = false
+
+[[test]]
 name = "session"
 path = "session.rs"
 harness = false
@@ -61,3 +66,4 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # Version 5 like fluo-logind
 zbus = "5"
+zbus_polkit = "5"

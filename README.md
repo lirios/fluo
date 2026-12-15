@@ -96,6 +96,8 @@ Column {
 `Accounts` and `UserAccount` properties are read-only. Change them with the
 setter methods, such as `setRealName()`, and handle `requestFailed` for errors.
 Changes that need authorization also need a polkit agent in the session.
+`Fluo.Services.Polkit` has `AuthorizedAction`, a lock for a polkit action that
+the user opens by authenticating: see [polkit](docs/architecture/polkit.md).
 
 `UserAccount.loginHistory` lists past and open sessions. Expiration settings
 and the languages used on the system are read on demand, with
@@ -195,11 +197,12 @@ it handles screens, frames and console switches.
 | `crates/shell-client/` | Rust library for the shell's side of that protocol: what the compositor asks of the shell, such as showing the power menu. |
 | `crates/dialogs/` | Rust library for the dialogs the shell shows for the portal: the private D-Bus service and the portal's side of it. |
 | `crates/accounts/` | Rust library for AccountsService: the user accounts of the system, and changing them. |
+| `crates/polkit/` | Rust library for polkit: whether the program is authorized for an action, and asking the user to authenticate. |
 | `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `protocols/` | Wayland protocols private to Fluo. |
 | `shell/` | Quickshell QML shell. |
-| `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService`, `Fluo.Session` and `Fluo.Compositor`. |
+| `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService`, `Fluo.Services.Polkit`, `Fluo.Session` and `Fluo.Compositor`. |
 | `tests/` | Tests for the QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |

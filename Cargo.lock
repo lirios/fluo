@@ -1067,6 +1067,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluo-polkit"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-util",
+ "tempfile",
+ "tokio",
+ "zbus",
+ "zbus_polkit",
+]
+
+[[package]]
+name = "fluo-polkit-qml"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "fluo-polkit",
+]
+
+[[package]]
 name = "fluo-power"
 version = "0.1.0"
 dependencies = [
@@ -1091,6 +1114,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "zbus",
+ "zbus_polkit",
 ]
 
 [[package]]
@@ -3724,6 +3748,19 @@ dependencies = [
  "serde",
  "winnow",
  "zvariant",
+]
+
+[[package]]
+name = "zbus_polkit"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "283d50dac36a7fee0d9c2e6b9c71253326c1f863a9d350342d338637aa3019ae"
+dependencies = [
+ "enumflags2",
+ "serde",
+ "serde_repr",
+ "static_assertions",
+ "zbus",
 ]
 
 [[package]]
