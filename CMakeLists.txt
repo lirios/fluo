@@ -39,7 +39,7 @@ add_compile_options(-Wall -Wextra -Werror)
 # -- Qt -----------------------------------------------------------------------
 
 ## Find required packages: Qt6
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Qml)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml)
 qt_standard_project_setup(REQUIRES 6.8)
 
 ## Enable Qt features:
@@ -56,6 +56,7 @@ add_subdirectory(crates)
 add_subdirectory(bin)
 add_subdirectory(shell)
 add_subdirectory(data/settings)
+add_subdirectory(data/applications)
 add_subdirectory(data/systemd)
 add_subdirectory(data/portal)
 add_subdirectory(data/wayland-sessions)

@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[D-BUS Service]
+Name=io.liri.Fluo.Settings
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings --dbus-service

@@ -49,6 +49,21 @@
       "problemMatcher": []
     },
     {
+      "label": "Fluo: Run settings",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "-p", "fluo-settings"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+        }
+      },
+      "dependsOn": "Fluo: Compile settings schemas",
+      "problemMatcher": []
+    },
+    {
       "label": "Fluo: Run portal backend",
       "type": "process",
       "command": "cargo",

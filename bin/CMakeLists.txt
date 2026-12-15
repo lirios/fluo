@@ -5,6 +5,7 @@
 set(fluo_binaries
     "${cargo_bin_dir}/fluo-compositor"
     "${cargo_bin_dir}/fluo-session"
+    "${cargo_bin_dir}/fluo-settings"
 )
 set(fluo_portal "${cargo_bin_dir}/xdg-desktop-portal-fluo")
 

@@ -62,9 +62,11 @@ endif()
 # Cargo handles incremental builds for the Rust workspace.
 add_custom_target(fluo-rust ALL
     # cxx-qt finds Qt through qmake. The shell only takes calls for dialogs
-    # from the portal where bin/ installs it.
+    # from the portal where bin/ installs it, and fluo-settings looks for QML
+    # modules where they are installed.
     COMMAND "${CMAKE_COMMAND}" -E env "QMAKE=$<TARGET_FILE:Qt6::qmake>"
         "FLUO_PORTAL_PATH=${CMAKE_INSTALL_FULL_LIBEXECDIR}/xdg-desktop-portal-fluo"
+        "FLUO_INSTALL_QMLDIR=${CMAKE_INSTALL_FULL_QMLDIR}"
         "${CARGO_EXECUTABLE}" build ${cargo_locked} --workspace
         --target-dir "${cargo_target_dir}"
         --profile "${cargo_profile}"

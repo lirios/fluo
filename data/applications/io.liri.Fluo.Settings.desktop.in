@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=System Settings
+Comment=Configure the desktop
+Icon=preferences-system
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings
+Terminal=false
+DBusActivatable=true
+StartupNotify=true
+Categories=Settings;Qt;
+Keywords=preferences;configuration;
+Actions=background;dock;locale;display;keyboard;pointer;power;users;about;
+
+[Desktop Action background]
+Name=Background
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings background
+
+[Desktop Action dock]
+Name=Dock
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings dock
+
+[Desktop Action locale]
+Name=Region & Language
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings locale
+
+[Desktop Action display]
+Name=Display
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings display
+
+[Desktop Action keyboard]
+Name=Keyboard
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings keyboard
+
+[Desktop Action pointer]
+Name=Mouse and Touchpad
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings pointer
+
+[Desktop Action power]
+Name=Power
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings power
+
+[Desktop Action users]
+Name=Users
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings users
+
+[Desktop Action about]
+Name=About
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings about

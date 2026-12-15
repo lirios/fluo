@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+cxx = "1"
+cxx-qt = "0.10"
+# FluoAddRustQmlModule.cmake links what these features need into the plugins,
+# which Cargo builds with the same cxx-qt-lib
+cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
+# Version 5 like settei
+zbus = "5"
+
+[build-dependencies]
+cxx-qt-build = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

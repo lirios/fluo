@@ -10,7 +10,7 @@ import qs.Modules.Shelf
 MD.IconButton {
     id: button
 
-    readonly property var entry: DesktopEntries.applications.values.find(e => e.id === "io.liri.Settings") ?? null
+    readonly property var entry: DesktopEntries.applications.values.find(e => e.id === "io.liri.Fluo.Settings") ?? null
 
     signal closeRequested
 

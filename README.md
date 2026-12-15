@@ -175,6 +175,16 @@ cargo run -p fluo-session
 [docs/architecture/session.md](docs/architecture/session.md) describes how the
 session works, its D-Bus interfaces and its use of systemd and logind.
 
+To open the settings application, on a module if you name one, with the
+environment above and Fluid and `Liri.Settei` installed:
+
+```sh
+cargo run -p fluo-settings -- keyboard
+```
+
+[docs/architecture/settings.md](docs/architecture/settings.md) describes its
+modules and how to open them over D-Bus.
+
 [docs/architecture/portal.md](docs/architecture/portal.md) describes the
 portal backend, which D-Bus activation starts, and how to run it from the
 source tree.
@@ -190,6 +200,7 @@ it handles screens, frames and console switches.
 | `bin/compositor/` | Smithay compositor with a nested winit backend and a tty backend for real logins, window management, xdg-shell windows, wlr-layer-shell surfaces, and keyboard, pointer, and touch input. |
 | `bin/session/` | Rust session manager: starts the compositor and applications, and works with systemd and logind. |
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs, the access prompts and the application chooser. |
+| `bin/settings/` | Settings application, `io.liri.Fluo.Settings`, written in Rust with a Fluid QML window, for phones and desktops. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
 | `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
 | `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |

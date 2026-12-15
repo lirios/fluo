@@ -47,6 +47,9 @@ function(fluo_add_rust_qml_module target)
         # else references
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,${archive}>"
         Qt6::Core
+        # Cargo builds one cxx-qt-lib for the whole workspace, with the Gui
+        # types that fluo-settings uses
+        Qt6::Gui
         Qt6::Qml
         Threads::Threads
         ${CMAKE_DL_LIBS}

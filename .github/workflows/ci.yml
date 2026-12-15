@@ -30,4 +30,4 @@ jobs:
           ctest --test-dir build --output-on-failure
           cmake --install build --prefix "$RUNNER_TEMP/fluo"
       - name: Check QML syntax
-        run: find shell -type f -name '*.qml' -exec qmlformat-qt6 {} + >/dev/null
+        run: find shell bin/settings/qml -type f -name '*.qml' -exec qmlformat-qt6 {} + >/dev/null

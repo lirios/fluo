@@ -1156,6 +1156,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluo-settings"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
 name = "fluo-shell-client"
 version = "0.1.0"
 dependencies = [
