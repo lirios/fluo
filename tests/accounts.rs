@@ -216,6 +216,7 @@ const MEMBERS: &str = r#"
     readonly property var user: Accounts.currentUser
     property var found: null
     property var failures: []
+    property int passwordsSet: 0
 
     // The users as a view gets them, through the model's role
     readonly property Instantiator rows: Instantiator {
@@ -228,6 +229,10 @@ const MEMBERS: &str = r#"
 
     readonly property Connections userConnections: Connections {
         target: root.user
+
+        function onPasswordSet() {
+            root.passwordsSet += 1;
+        }
 
         function onRequestFailed(method, errorName, errorMessage) {
             root.failures = root.failures.concat(`${method} ${errorName}`);
@@ -316,6 +321,7 @@ fn main() {
     let hash = mock.told.lock().unwrap().password.clone().unwrap();
     assert_ne!(hash, "secret");
     assert!(is_hash_of(&hash, c"secret"), "{hash}");
+    qml.wait_for("passwordsSet", "1");
 
     // It exposes the login history
     qml.wait_for(

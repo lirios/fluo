@@ -33,6 +33,7 @@ Text { text: Accounts.currentUser?.displayName ?? "" }
 
 Everything is asynchronous. A refusal or a failure is `requestFailed(method,
 errorName, errorMessage)`, on `Accounts` or on the `UserAccount` that was asked.
+A password changes no property, so `passwordSet()` says that the daemon took it.
 Changes that need authorization let polkit ask the user to authenticate, which
 needs a polkit agent in the session, and the shell keeps running meanwhile.
 A missing daemon is not an error: `available` is `false`.

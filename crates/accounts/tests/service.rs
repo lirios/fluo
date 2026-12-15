@@ -288,6 +288,7 @@ async fn follows_accountsservice_and_does_what_it_is_asked() {
         "{sent}"
     );
     assert!(!sent.contains("secret"));
+    events.until(|event| matches!(event, Event::PasswordSet(p) if *p == alice).then_some(()));
 
     // A refusal comes back as it is
     assert!(service.user(&alice, UserCall::Text("SetShell", "/bin/false".into())));

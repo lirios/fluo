@@ -253,6 +253,11 @@ pub mod qobject {
         #[cxx_name = "setAccountExpiration"]
         fn set_account_expiration(self: Pin<&mut UserAccount>, expiration: &QDateTime);
 
+        /// The daemon took the password given to `setPassword()`
+        #[qsignal]
+        #[cxx_name = "passwordSet"]
+        fn password_set(self: Pin<&mut UserAccount>);
+
         #[qsignal]
         #[cxx_name = "requestFailed"]
         fn request_failed(
@@ -1166,6 +1171,13 @@ impl qobject::Accounts {
                 let user = self.account(&path);
                 if !user.is_null() {
                     unsafe { user_mut(user) }.set_policy(policy);
+                }
+            }
+            Event::PasswordSet(path) => {
+                let user = self.account(&path);
+                if !user.is_null() {
+                    // Safety: the user is owned by this object
+                    unsafe { user_mut(user) }.password_set();
                 }
             }
             Event::Failed(Failure {

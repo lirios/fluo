@@ -77,6 +77,9 @@ pub enum Event {
         path: String,
         policy: ExpirationPolicy,
     },
+    /// The daemon took the password of the user. It announces no property
+    /// change for one.
+    PasswordSet(String),
     Failed(Failure),
 }
 
@@ -619,13 +622,19 @@ impl Worker {
         let sink = self.sink.clone();
         self.spawn(async move {
             let (method, result) = perform(&connection, &path, &call, &sink).await;
-            if let Err((name, message)) = result {
-                sink(Event::Failed(Failure {
-                    path: Some(path),
-                    method: method.to_owned(),
-                    name,
-                    message,
-                }));
+            match result {
+                Ok(()) if method == "SetPassword" => {
+                    sink(Event::PasswordSet(path));
+                }
+                Ok(()) => {}
+                Err((name, message)) => {
+                    sink(Event::Failed(Failure {
+                        path: Some(path),
+                        method: method.to_owned(),
+                        name,
+                        message,
+                    }));
+                }
             }
         });
     }
