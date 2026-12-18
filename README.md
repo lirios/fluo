@@ -9,16 +9,18 @@ Fluo is the Liri desktop environment.
 Open the repository in VS Code with the **Dev Containers** extension and run
 **Dev Containers: Reopen in Container**. The Fedora Rawhide image provides
 Qt 6.12 or newer, Quickshell, and the Rust and C++ toolchains. VS Code installs
-rust-analyzer, C/C++, CMake Tools, and Qt QML inside the container.
+rust-analyzer, C/C++, and Qt QML inside the container.
 Outside the container, the compositor also needs the Pango, Cairo, libdrm,
 libinput, GBM and libudev (`systemd-devel`) development packages.
 
 Build Fluo from the integrated terminal:
 
 ```sh
-cmake -S . -B build -G Ninja
-cmake --build build
+cargo xtask build --debug
 ```
+
+This builds the programs, the QML modules and the shaders. `cargo build` alone
+builds the programs, but leaves the modules without their `qmldir`.
 
 Codex and Claude Code have project hooks that run Rust and QML formatters
 after edits. Run the agents where Python 3, `rustfmt`, and `qmlformat`
@@ -27,46 +29,62 @@ the project hooks with `/hooks`.
 
 ### Install
 
-Configure a release build and stage it under `stage/`:
+Build a release and install it under `/usr/local`:
 
 ```sh
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
-cmake --build build/release
-DESTDIR="$PWD/stage" cmake --install build/release
+cargo xtask build
+sudo -E cargo xtask install --no-build
 ```
 
-CMake uses GNUInstallDirs. By default it installs the Rust binaries to
-`bin/`, the Quickshell files to `share/fluo/shell/`, and the wallpapers to
-`share/fluo/wallpapers/`, all under the configured prefix. The Quickshell
-files run directly as QML.
-Shaders in `shell/Shaders/` are compiled with Qt Shader Tools and installed to
-`share/fluo/shell/Shaders/`, so they are only available to an installed shell.
+`--no-build` keeps cargo from building as root, so give both commands the same
+options. Without it, `install` builds first.
+
+| Option | Default | Contents |
+| --- | --- | --- |
+| `--prefix` (or `PREFIX`) | `/usr/local` | Where everything below goes |
+| `--bindir` | `bin` | `fluo-compositor`, `fluo-session` and `fluo-settings` |
+| `--libexecdir` | `libexec` | The portal backend |
+| `--libdir` | `lib` or `lib64` | Chosen like CMake's GNUInstallDirs does |
+| `--qmldir` | `<libdir>/qt6/qml` | The QML modules |
+| `--datadir` | `share` | The shell, wallpapers, settings schemas and desktop files |
+| `--systemd-user-unit-dir` | `lib/systemd/user` | The session and portal units |
+| `--destdir` (or `DESTDIR`) | | Staging directory for packaging |
+
+The Quickshell files run directly as QML. The shaders in `shell/Shaders/` are
+compiled with Qt Shader Tools and installed to `share/fluo/shell/Shaders/`, so
+they are only available to an installed shell. The settings schemas are
+compiled by `settei-compile-schemas`, from
+[settei](https://github.com/lirios/settei), when it is installed.
 
 After installing into a custom prefix, source the generated environment
 script before launching Fluo from your terminal:
 
 ```sh
-. build/release/prefix.sh
+cargo xtask install --prefix "$HOME/.local"
+. target/release/prefix.sh
 ```
 
-The script uses the prefix configured with `CMAKE_INSTALL_PREFIX` and adds
-existing binary, library, Qt plugin, and QML import directories to this
-shell's environment.
+The script adds the existing binary, library, Qt plugin, QML import and data
+directories of that prefix to this shell's environment.
 
-Run the tests, which use a private D-Bus bus instead of the system one:
+Run the tests of the QML modules, which use a private D-Bus bus instead of the
+system one:
 
 ```sh
-ctest --test-dir build --output-on-failure
+cargo xtask test --debug
 ```
+
+`cargo test` runs the tests of the Rust crates.
 
 ### QML modules
 
 `imports/` holds Fluo's QML modules, one per subdirectory, written in Rust with
 [cxx-qt](https://github.com/KDAB/cxx-qt). Cargo builds them and they need
-`qmake` from Qt. They are built into `build/qml/` and installed to
-`lib/qt6/qml/` (`lib64` on some distributions). The shell imports them, so
-build them before running it from the source tree, and add `build/qml/` to
-`QML_IMPORT_PATH`. The VS Code tasks do this already.
+`qmake` from Qt. `cargo xtask build --debug` assembles them in
+`target/debug/qml/`, and they are installed to `lib/qt6/qml/` (`lib64` on some
+distributions). The shell imports them, so build them before running it from the
+source tree, and add `target/debug/qml/` to `QML_IMPORT_PATH`. The VS Code tasks
+do this already.
 
 `Fluo.Services.AccountsService` provides a frontend to
 [AccountsService](https://gitlab.freedesktop.org/accountsservice/accountsservice)
@@ -145,9 +163,10 @@ use the ones of the source tree, compile them and point `SETTEI_SCHEMA_DIR` at
 the result, as the VS Code tasks do:
 
 ```sh
-cargo run -p fluo-compositor --example compile-schemas -- data/settings build/schemas
-export SETTEI_SCHEMA_DIR="$PWD/build/schemas"
-export QML_IMPORT_PATH="$PWD/build/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+cargo xtask build --debug
+cargo run -p fluo-compositor --example compile-schemas -- data/settings target/schemas
+export SETTEI_SCHEMA_DIR="$PWD/target/schemas"
+export QML_IMPORT_PATH="$PWD/target/debug/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 cargo run -p fluo-compositor
 ```
 
@@ -211,16 +230,18 @@ it handles screens, frames and console switches.
 | `crates/polkit/` | Rust library for polkit: whether the program is authorized for an action, and asking the user to authenticate. |
 | `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
+| `crates/qml-plugin/` | What the QML modules share to be Qt plugins that Cargo builds. |
 | `protocols/` | Wayland protocols private to Fluo. |
 | `shell/` | Quickshell QML shell. |
 | `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService`, `Fluo.Services.Polkit`, `Fluo.Session` and `Fluo.Compositor`. |
 | `tests/` | Tests for the QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |
 | `tools/` | Formatting script used by the coding agent hooks. |
+| `xtask/` | `cargo xtask`: builds, tests and installs Fluo. |
 | `docs/` | Design documentation, such as [the session](docs/architecture/session.md). |
 
-The root `Cargo.toml` defines the Rust workspace. The root `CMakeLists.txt`
-coordinates building and installing the Rust binaries, shell, and wallpapers.
+The root `Cargo.toml` defines the Rust workspace, and `xtask/` builds and
+installs what Cargo alone does not: the QML modules, shell and data files.
 
 ## Architecture
 

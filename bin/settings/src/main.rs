@@ -91,7 +91,7 @@ fn run() -> ExitCode {
     QGuiApplication::set_desktop_file_name(&QString::from(dbus::NAME));
 
     if let Some(mut engine) = engine.as_mut() {
-        // Where CMake installs Fluid and Fluo's modules, which the environment
+        // Where Fluid and Fluo's modules are installed, which the environment
         // of an activated service does not say. After the environment's own
         // directories, so that QML_IMPORT_PATH still wins.
         if let Some(dir) = option_env!("FLUO_INSTALL_QMLDIR") {

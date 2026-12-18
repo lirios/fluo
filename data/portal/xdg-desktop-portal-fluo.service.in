@@ -12,5 +12,5 @@ Requisite=graphical-session.target
 [Service]
 Type=dbus
 BusName=org.freedesktop.impl.portal.desktop.fluo
-ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-fluo
+ExecStart=@LIBEXECDIR@/xdg-desktop-portal-fluo
 Slice=session.slice

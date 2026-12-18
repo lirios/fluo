@@ -60,24 +60,25 @@ A value is never written as 0, which turns some panels off.
 ## How it is built
 
 Quickshell loads QML modules when a file imports them, so this one is a dynamic
-plugin, not part of a binary. cxx-qt documents that only through its CMake
-wrapper, and Fluo does not use Corrosion, so the build differs in two ways:
+plugin, not part of a binary. Cargo builds it as a `cdylib`, with two additions:
 
-- The crate is a `staticlib` named after the plugin, `Fluo_Services_Brightness`,
-  which is the URI with underscores and what cxx-qt writes into the `qmldir`.
-  A Rust `cdylib` would hide `qt_plugin_instance`, which Qt looks for, because
-  rustc exports only Rust symbols.
-- `fluo_add_rust_qml_module` (`cmake/FluoAddRustQmlModule.cmake`) links the
-  plugin from that archive with a version script that exports only the two
-  plugin symbols, and copies the `qmldir` and `plugin.qmltypes` that
-  cxx-qt-build writes under `cxxqt/qml_modules/` in the Cargo target directory.
-  The module ends up in `build/qml/` and in `lib/qt6/qml/`.
+- The library is named after the plugin, `Fluo_Services_Brightness`, which is
+  the URI with underscores and what cxx-qt writes into the `qmldir`.
+- A Rust `cdylib` hides `qt_plugin_instance` and `qt_plugin_query_metadata_v2`,
+  which Qt looks for, because rustc exports only Rust symbols. The build script
+  renames the ones that moc generates, and `export_plugin!` defines them in
+  Rust, calling those. Both are in `crates/qml-plugin/`.
 
-`cargo build --workspace` builds the archive, with `QMAKE` set for cxx-qt.
+`cargo xtask build` compiles the workspace, then assembles the module: it puts
+the plugin next to the `qmldir` and `plugin.qmltypes` that cxx-qt-build writes
+under `cxxqt/qml_modules/` in the Cargo target directory. The module ends up in
+`qml/` below the profile's output directory, such as `target/release/qml/`, and
+`cargo xtask install` puts it in `lib/qt6/qml/`.
+
 Because the crate has no Rust test harness (it would need to link Qt), its logic
 is tested in `fluo-backlight`, and `tests/brightness.rs` tests the
 registration and the properties from QML. That crate drives a QML engine against
-the built modules, so CTest runs it.
+the built modules, so `cargo xtask test` runs it.
 
-The next modules written in Rust do the same: a crate under `imports/`, a
-library named after its URI, and one `fluo_add_rust_qml_module` call.
+The next modules written in Rust do the same: a `cdylib` crate under `imports/`,
+named after its URI, and an entry in `MODULES` in `xtask/src/main.rs`.

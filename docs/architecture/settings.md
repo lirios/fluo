@@ -134,7 +134,7 @@ activation token to the first and exits. Without a session bus the application
 runs on its own.
 
 An activated service does not inherit a terminal's environment, so the
-application also looks for QML modules where CMake installed them, after the
+application also looks for QML modules where they are installed, after the
 directories of `QML_IMPORT_PATH`.
 
 ## Limits

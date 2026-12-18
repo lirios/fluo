@@ -2,6 +2,15 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Fluo: Build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["xtask", "build", "--debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$rustc"]
+    },
+    {
       "label": "Fluo: Compile settings schemas",
       "type": "process",
       "command": "cargo",
@@ -13,7 +22,7 @@
         "compile-schemas",
         "--",
         "data/settings",
-        "build/schemas"
+        "target/schemas"
       ],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
@@ -26,11 +35,12 @@
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
-          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
-          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+          "QML_IMPORT_PATH": "${workspaceFolder}/target/debug/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/target/schemas"
         }
       },
-      "dependsOn": "Fluo: Compile settings schemas",
+      "dependsOn": ["Fluo: Build", "Fluo: Compile settings schemas"],
+      "dependsOrder": "sequence",
       "problemMatcher": []
     },
     {
@@ -41,11 +51,12 @@
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
-          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
-          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+          "QML_IMPORT_PATH": "${workspaceFolder}/target/debug/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/target/schemas"
         }
       },
-      "dependsOn": "Fluo: Compile settings schemas",
+      "dependsOn": ["Fluo: Build", "Fluo: Compile settings schemas"],
+      "dependsOrder": "sequence",
       "problemMatcher": []
     },
     {
@@ -56,11 +67,12 @@
       "options": {
         "cwd": "${workspaceFolder}",
         "env": {
-          "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}",
-          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/build/schemas"
+          "QML_IMPORT_PATH": "${workspaceFolder}/target/debug/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/target/schemas"
         }
       },
-      "dependsOn": "Fluo: Compile settings schemas",
+      "dependsOn": ["Fluo: Build", "Fluo: Compile settings schemas"],
+      "dependsOrder": "sequence",
       "problemMatcher": []
     },
     {
@@ -78,8 +90,9 @@
       "args": ["-p", "./shell"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/build/qml:${env:QML_IMPORT_PATH}" }
+        "env": { "QML_IMPORT_PATH": "${workspaceFolder}/target/debug/qml:${env:QML_IMPORT_PATH}" }
       },
+      "dependsOn": "Fluo: Build",
       "problemMatcher": []
     }
   ]

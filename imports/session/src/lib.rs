@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod session;
+
+fluo_qml_plugin::export_plugin!(fluo_session_qml, "Fluo.Session");

@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod authorized_action;
+
+fluo_qml_plugin::export_plugin!(fluo_polkit_qml, "Fluo.Services.Polkit");

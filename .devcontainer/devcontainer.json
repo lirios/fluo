@@ -13,7 +13,6 @@
         "rust-lang.rust-analyzer",
         "ms-vscode.cpptools",
         "ms-vscode.cpp-devtools",
-        "ms-vscode.cmake-tools",
         "theqtcompany.qt-qml"
       ]
     }

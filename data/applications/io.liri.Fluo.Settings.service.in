@@ -3,4 +3,4 @@
 
 [D-BUS Service]
 Name=io.liri.Fluo.Settings
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-settings --dbus-service
+Exec=@BINDIR@/fluo-settings --dbus-service

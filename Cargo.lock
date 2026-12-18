@@ -960,9 +960,9 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-accounts",
+ "fluo-qml-plugin",
 ]
 
 [[package]]
@@ -978,10 +978,10 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-backlight",
  "fluo-logind",
+ "fluo-qml-plugin",
 ]
 
 [[package]]
@@ -1013,8 +1013,8 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
+ "fluo-qml-plugin",
  "fluo-shell-client",
 ]
 
@@ -1024,9 +1024,9 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-power",
+ "fluo-qml-plugin",
 ]
 
 [[package]]
@@ -1048,9 +1048,9 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-dialogs",
+ "fluo-qml-plugin",
 ]
 
 [[package]]
@@ -1084,9 +1084,9 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
  "fluo-polkit",
+ "fluo-qml-plugin",
 ]
 
 [[package]]
@@ -1099,6 +1099,13 @@ dependencies = [
  "tempfile",
  "tokio",
  "zbus",
+]
+
+[[package]]
+name = "fluo-qml-plugin"
+version = "0.1.0"
+dependencies = [
+ "cxx-qt-build",
 ]
 
 [[package]]
@@ -1150,8 +1157,8 @@ version = "0.1.0"
 dependencies = [
  "cxx",
  "cxx-qt",
- "cxx-qt-build",
  "cxx-qt-lib",
+ "fluo-qml-plugin",
  "fluo-session-client",
 ]
 
@@ -2580,6 +2587,7 @@ dependencies = [
 [[package]]
 name = "settei"
 version = "0.1.0"
+source = "git+https://github.com/lirios/settei.git#82be214c3e554be0d39733bbad34b33986dace0d"
 dependencies = [
  "bincode",
  "clap",
@@ -3694,6 +3702,13 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "clap",
+]
 
 [[package]]
 name = "xxhash-rust"

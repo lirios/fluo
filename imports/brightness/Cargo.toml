@@ -7,13 +7,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Quickshell loads the QML module at run time, so it is a dynamic plugin. Cargo
-# builds a static library and CMake links it into the plugin, because a Rust
-# cdylib hides the symbols Qt looks for. The library name is the plugin name
-# that cxx-qt writes into the qmldir, which is the module URI with underscores.
+# Quickshell loads the QML module at run time, so it is a dynamic plugin. The
+# library name is the plugin name that cxx-qt writes into the qmldir, which is
+# the module URI with underscores.
 [lib]
 name = "Fluo_Services_Brightness"
-crate-type = ["staticlib"]
+crate-type = ["cdylib"]
 # Its logic is tested in fluo-backlight; a test harness would need all of Qt
 test = false
 doctest = false
@@ -22,8 +21,9 @@ doctest = false
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = "0.10"
+fluo-qml-plugin = { path = "../../crates/qml-plugin" }
 fluo-backlight = { path = "../../crates/backlight" }
 fluo-logind = { path = "../../crates/logind" }
 
 [build-dependencies]
-cxx-qt-build = "0.10"
+fluo-qml-plugin = { path = "../../crates/qml-plugin", features = ["build"] }

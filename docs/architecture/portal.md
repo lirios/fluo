@@ -308,8 +308,8 @@ shell checks that the caller:
    program can claim it while the backend is not running, or take it over with
    `ReplaceExisting`.
 
-The path of the binary is built into the shell: CMake passes
-`FLUO_PORTAL_PATH` to Cargo. The same variable in the shell's environment
+The path of the binary is built into the shell: `cargo xtask`
+passes `FLUO_PORTAL_PATH` to Cargo. The same variable in the shell's environment
 overrides it. A shell built without it refuses every call. The files are
 compared, not their names, so after reinstalling, restart the backend.
 

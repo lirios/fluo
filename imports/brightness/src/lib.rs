@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod brightness;
+
+fluo_qml_plugin::export_plugin!(fluo_brightness_qml, "Fluo.Services.Brightness");

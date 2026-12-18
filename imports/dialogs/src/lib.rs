@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod dialogs;
+
+fluo_qml_plugin::export_plugin!(fluo_dialogs_qml, "Fluo.Dialogs");

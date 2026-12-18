@@ -7,11 +7,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# A static library that CMake links into the QML plugin, named after it: see
-# the Brightness module
+# The QML plugin, named as the Brightness module explains
 [lib]
 name = "Fluo_Services_Polkit"
-crate-type = ["staticlib"]
+crate-type = ["cdylib"]
 # Its logic is tested in fluo-polkit; a test harness would need all of Qt
 test = false
 doctest = false
@@ -20,7 +19,8 @@ doctest = false
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = "0.10"
+fluo-qml-plugin = { path = "../../crates/qml-plugin" }
 fluo-polkit = { path = "../../crates/polkit" }
 
 [build-dependencies]
-cxx-qt-build = "0.10"
+fluo-qml-plugin = { path = "../../crates/qml-plugin", features = ["build"] }

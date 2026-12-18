@@ -27,7 +27,7 @@ pub struct Setup {
 /// before any thread is started.
 pub fn setup() -> Option<Setup> {
     let Some(modules) = std::env::var_os("FLUO_QML_DIR").map(PathBuf::from) else {
-        eprintln!("Skipped: it needs the built QML modules, run it with ctest");
+        eprintln!("Skipped: it needs the built QML modules, run it with cargo xtask test");
         return None;
     };
     let dir = tempfile::tempdir().unwrap();

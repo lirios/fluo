@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod compositor;
+
+fluo_qml_plugin::export_plugin!(fluo_compositor_qml, "Fluo.Compositor");

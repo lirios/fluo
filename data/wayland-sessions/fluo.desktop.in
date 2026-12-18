@@ -5,6 +5,6 @@
 Type=Application
 Name=Fluo
 Comment=The Liri desktop environment
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-session
-TryExec=@CMAKE_INSTALL_FULL_BINDIR@/fluo-session
+Exec=@BINDIR@/fluo-session
+TryExec=@BINDIR@/fluo-session
 DesktopNames=Fluo

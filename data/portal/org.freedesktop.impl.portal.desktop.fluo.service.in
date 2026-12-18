@@ -4,5 +4,5 @@
 # With the systemd user manager the bus starts the unit; without it, Exec
 [D-BUS Service]
 Name=org.freedesktop.impl.portal.desktop.fluo
-Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-fluo
+Exec=@LIBEXECDIR@/xdg-desktop-portal-fluo
 SystemdService=xdg-desktop-portal-fluo.service

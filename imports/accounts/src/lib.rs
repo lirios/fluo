@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod accounts;
+
+fluo_qml_plugin::export_plugin!(fluo_accounts_qml, "Fluo.Services.AccountsService");

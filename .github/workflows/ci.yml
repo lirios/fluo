@@ -16,18 +16,15 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
-          dnf install -y cargo cmake ninja-build mold findutils gcc-c++ git pkgconf-pkg-config mold \
+          dnf install -y cargo mold findutils gcc-c++ git pkgconf-pkg-config \
             libxkbcommon-devel wayland-devel libxcrypt-devel pango-devel cairo-devel cairo-gobject-devel dbus-daemon qt6-qtdeclarative-devel qt6-qtshadertools-devel \
             libdrm-devel libinput-devel mesa-libgbm-devel systemd-devel
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: recursive
-      - name: Build and stage Fluo
+      - name: Test and stage Fluo
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
-          ctest --test-dir build --output-on-failure
-          cmake --install build --prefix "$RUNNER_TEMP/fluo"
+          cargo --locked xtask test --locked
+          cargo --locked xtask install --locked --destdir "$RUNNER_TEMP/fluo"
       - name: Check QML syntax
         run: find shell bin/settings/qml -type f -name '*.qml' -exec qmlformat-qt6 {} + >/dev/null

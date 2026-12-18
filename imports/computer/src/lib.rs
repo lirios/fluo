@@ -8,3 +8,5 @@
 #![allow(non_snake_case)]
 
 mod computer;
+
+fluo_qml_plugin::export_plugin!(fluo_computer_qml, "Fluo.Services.Computer");

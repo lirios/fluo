@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# What the QML modules in imports/ share to be Qt plugins built by Cargo alone.
+# A module depends on it twice: for `export_plugin!`, and with the `build`
+# feature for its build script.
+[package]
+name = "fluo-qml-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[features]
+build = ["dep:cxx-qt-build"]
+
+[dependencies]
+cxx-qt-build = { version = "0.10", optional = true }

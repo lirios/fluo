@@ -183,8 +183,8 @@ autostart itself if starting `fluo-session.target` fails.
 | `fluo-session.target` | `BindsTo=graphical-session.target`, and pulls in `graphical-session-pre.target` and `xdg-desktop-autostart.target` |
 | `fluo-session-shutdown.target` | Conflicts with `graphical-session.target` and `graphical-session-pre.target`, to stop them on logout |
 
-- **Install location:** CMake installs the units to
-  `FLUO_SYSTEMD_USER_UNIT_DIR`, which defaults to `<prefix>/lib/systemd/user`.
+- **Install location:** `cargo xtask install` puts the units in
+  `<prefix>/lib/systemd/user`, or in `--systemd-user-unit-dir`.
 - **Autostart:** under systemd, `systemd-xdg-autostart-generator` handles
   autostart. It reads `XDG_CURRENT_DESKTOP` from the systemd environment, and
   the session sets that before it starts the target.

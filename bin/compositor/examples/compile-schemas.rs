@@ -6,7 +6,7 @@
 //! reads them with:
 //!
 //! ```sh
-//! cargo run -p fluo-compositor --example compile-schemas -- data/settings build/schemas
+//! cargo run -p fluo-compositor --example compile-schemas -- data/settings target/schemas
 //! ```
 //!
 //! Then point `SETTEI_SCHEMA_DIR` at the second directory.
