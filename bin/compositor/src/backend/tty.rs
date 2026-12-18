@@ -71,7 +71,7 @@ use crate::{
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
-    shell,
+    shell::{self, Role},
     state::Aurora,
 };
 
@@ -159,7 +159,7 @@ pub(crate) struct Tty {
     start: Instant,
 }
 
-pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::<Runtime<Tty>>::try_new()?;
     let handle = event_loop.handle();
     let display = Display::new()?;
@@ -389,7 +389,9 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         &handle,
         display_handle,
         socket_name,
+        role,
         |runtime: &mut Runtime<Tty>| runtime.aurora.is_locked(),
+        runtime::stop,
     )?;
     runtime::run(event_loop, runtime, render)
 }

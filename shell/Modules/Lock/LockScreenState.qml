@@ -21,8 +21,6 @@ Singleton {
     property string pendingPassword: ""
     // Falls back to the environment when AccountsService is not available
     readonly property string userDisplayName: Accounts.currentUser?.displayName || (Quickshell.env("USER") ?? "")
-    // Picked once, so every screen shows the same fallback avatar color
-    readonly property real avatarSeed: Math.random()
 
     signal unlocked
 

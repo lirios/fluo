@@ -113,9 +113,11 @@ status, or 128 plus the signal that killed it.
 
 ## Environment
 
-The session keeps the environment for its children in a map of its own. It
-never changes its process environment, which is not safe once other threads
-run.
+The session keeps the environment for its children in a map of its own.
+Changing the process environment is not safe once other threads run, so it
+does that only for the install directories below, before it
+starts any: it reads its own settings, such as the [locale](#locale), and
+settei looks for their schemas in `XDG_DATA_DIRS`.
 
 - **XDG base directories:** `XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
   `XDG_CACHE_HOME`, `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` get their
@@ -416,8 +418,13 @@ The shell uses it like this:
 
 ```
 fluo-session [--no-systemd] [-- COMPOSITOR_ARGS...]
+fluo-session --greeter [-- COMPOSITOR_ARGS...]
 fluo-session --logout
 ```
+
+`--greeter` runs the login screen for greetd instead of a session, and nothing
+on this page applies to it beyond the environment: see
+[the greeter](greeter.md#session-manager).
 
 The arguments after `--` go to `fluo-compositor`.
 
@@ -426,6 +433,8 @@ The arguments after `--` go to `fluo-compositor`.
 | `FLUO_COMPOSITOR` | The compositor to run, instead of `fluo-compositor` next to `fluo-session` |
 | `FLUO_READY_FD` | Set for the compositor: the pipe for its readiness |
 | `FLUO_SESSION_BUS` | Set by the session on its private bus, so it does not start another |
+| `FLUO_GREETER_SESSION` | Set for the greeter: the program that starts Fluo |
+| `FLUO_GREETER_SESSIONS` | Set for the greeter: the [sessions it offers](greeter.md#sessions) |
 
 ## Current limits
 

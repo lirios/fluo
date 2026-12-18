@@ -37,12 +37,61 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const MIN_DELAY: Duration = Duration::from_millis(500);
 const MAX_DELAY: Duration = Duration::from_secs(8);
 
+/// What the shell program is for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// The shell of a session, which lives as long as the compositor does
+    Session,
+    /// The greeter that greetd runs: the compositor lives as long as it does,
+    /// and goes away with it
+    Greeter,
+}
+
 struct Shell {
     display: DisplayHandle,
     socket_name: OsString,
     shell_path: PathBuf,
     child: Option<Child>,
+    supervision: Supervision,
+    // Set once nothing is left to supervise: the compositor must stop
+    finished: Option<Result<(), String>>,
+}
+
+/// What follows a shell that exited
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Start it again after this long
+    Restart(Duration),
+    /// The shell did its job: stop the compositor
+    Stop(Result<(), String>),
+    /// Leave things as they are, without a shell
+    GiveUp,
+}
+
+struct Supervision {
+    role: Role,
     restarts: RestartPolicy,
+}
+
+impl Supervision {
+    fn exited(&mut self, now: Instant, success: bool) -> Next {
+        // The greeter is done once it has started the session, which it
+        // reports by exiting
+        if self.role == Role::Greeter && success {
+            return Next::Stop(Ok(()));
+        }
+        match self.restarts.exited(now) {
+            Some(delay) => Next::Restart(delay),
+            // Without a greeter nobody can log in, and greetd starts it all
+            // again when the compositor exits
+            None if self.role == Role::Greeter => Next::Stop(Err(format!(
+                "the greeter exited {} times within {}s",
+                self.restarts.recent(),
+                RESTART_WINDOW.as_secs()
+            ))),
+            None => Next::GiveUp,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -125,21 +174,28 @@ impl Shell {
     }
 
     // Returns the next timeout, or drops the timer once the limit is hit
-    fn exited(&mut self) -> TimeoutAction {
-        let Some(delay) = self.restarts.exited(Instant::now()) else {
-            eprintln!(
-                "quickshell exited {} times within {}s, giving up",
-                self.restarts.recent(),
-                RESTART_WINDOW.as_secs()
-            );
-            return TimeoutAction::Drop;
-        };
-
-        eprintln!(
-            "Restarting quickshell in {delay:?} ({}/{MAX_RESTARTS})",
-            self.restarts.recent()
-        );
-        TimeoutAction::ToDuration(delay)
+    fn exited(&mut self, success: bool) -> TimeoutAction {
+        match self.supervision.exited(Instant::now(), success) {
+            Next::Restart(delay) => {
+                eprintln!(
+                    "Restarting quickshell in {delay:?} ({}/{MAX_RESTARTS})",
+                    self.supervision.restarts.recent()
+                );
+                TimeoutAction::ToDuration(delay)
+            }
+            Next::Stop(result) => {
+                self.finished = Some(result);
+                TimeoutAction::Drop
+            }
+            Next::GiveUp => {
+                eprintln!(
+                    "quickshell exited {} times within {}s, giving up",
+                    self.supervision.restarts.recent(),
+                    RESTART_WINDOW.as_secs()
+                );
+                TimeoutAction::Drop
+            }
+        }
     }
 
     fn tick(&mut self, locked: bool) -> TimeoutAction {
@@ -148,7 +204,7 @@ impl Shell {
                 Ok(()) => TimeoutAction::ToDuration(POLL_INTERVAL),
                 Err(error) => {
                     eprintln!("Could not start quickshell: {error}");
-                    self.exited()
+                    self.exited(false)
                 }
             };
         };
@@ -158,7 +214,7 @@ impl Shell {
             Ok(Some(status)) => {
                 eprintln!("quickshell exited: {status}");
                 self.child = None;
-                self.exited()
+                self.exited(status.success())
             }
             Err(error) => {
                 eprintln!("Could not wait for quickshell: {error}");
@@ -191,22 +247,47 @@ fn shell_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("shell"))
 }
 
-/// Starts quickshell on a private Wayland connection and restarts it when it exits
+// The greeter is another entry point of the shell. FLUO_GREETER_PATH
+// overrides it, as FLUO_SHELL_PATH does the shell.
+fn greeter_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("FLUO_GREETER_PATH") {
+        return path.into();
+    }
+    shell_path().join("greeter.qml")
+}
+
+/// Starts quickshell on a private Wayland connection and restarts it when it
+/// exits. For a greeter, `stop` is called when it is time for the compositor to
+/// end, with the reason if it is a failure.
 pub(crate) fn supervise<D: 'static>(
     handle: &LoopHandle<'static, D>,
     display: DisplayHandle,
     socket_name: OsString,
+    role: Role,
     is_locked: impl Fn(&mut D) -> bool + 'static,
+    stop: impl Fn(&mut D, Option<Box<dyn Error>>) + 'static,
 ) -> Result<(), Box<dyn Error>> {
     let mut shell = Shell {
         display,
         socket_name,
-        shell_path: shell_path(),
+        shell_path: match role {
+            Role::Session => shell_path(),
+            Role::Greeter => greeter_path(),
+        },
         child: None,
-        restarts: RestartPolicy::default(),
+        supervision: Supervision {
+            role,
+            restarts: RestartPolicy::default(),
+        },
+        finished: None,
     };
     handle.insert_source(Timer::immediate(), move |_, _, data| {
-        shell.tick(is_locked(data))
+        // A greeter never starts locked: it is what stands in front of a login
+        let action = shell.tick(role == Role::Session && is_locked(data));
+        if let Some(result) = shell.finished.take() {
+            stop(data, result.err().map(Into::into));
+        }
+        action
     })?;
     Ok(())
 }
@@ -236,6 +317,42 @@ mod tests {
             assert!(policy.exited(now).is_some());
         }
         assert!(policy.exited(now).is_none());
+    }
+
+    fn supervision(role: Role) -> Supervision {
+        Supervision {
+            role,
+            restarts: RestartPolicy::default(),
+        }
+    }
+
+    #[test]
+    fn a_session_shell_is_restarted_and_then_left() {
+        let mut supervision = supervision(Role::Session);
+        let now = Instant::now();
+        // Even a clean exit: the session ends by terminating the compositor
+        assert_eq!(supervision.exited(now, true), Next::Restart(MIN_DELAY));
+        for _ in 1..MAX_RESTARTS {
+            supervision.exited(now, false);
+        }
+        assert_eq!(supervision.exited(now, false), Next::GiveUp);
+    }
+
+    #[test]
+    fn a_greeter_that_exits_cleanly_ends_the_compositor() {
+        let mut supervision = supervision(Role::Greeter);
+        assert_eq!(supervision.exited(Instant::now(), true), Next::Stop(Ok(())));
+    }
+
+    #[test]
+    fn a_greeter_that_keeps_failing_ends_the_compositor_with_an_error() {
+        let mut supervision = supervision(Role::Greeter);
+        let now = Instant::now();
+        assert_eq!(supervision.exited(now, false), Next::Restart(MIN_DELAY));
+        for _ in 1..MAX_RESTARTS {
+            supervision.exited(now, false);
+        }
+        assert!(matches!(supervision.exited(now, false), Next::Stop(Err(_))));
     }
 
     #[test]

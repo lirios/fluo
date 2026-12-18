@@ -4,7 +4,8 @@
 //! The environment the session gives to its children.
 //!
 //! It is kept here instead of in the process environment, which cannot be
-//! changed safely once other threads run.
+//! changed safely once other threads run. Only the variables that find what is
+//! installed are set there too, before any does.
 
 use std::{
     collections::BTreeMap,
@@ -22,6 +23,15 @@ pub(crate) const SESSION_VARIABLES: &[(&str, &str)] = &[
     ("DESKTOP_SESSION", "fluo"),
     ("XDG_SESSION_TYPE", "wayland"),
     ("QT_QPA_PLATFORM", "wayland"),
+];
+
+// Where the install directories go
+const INSTALL_VARIABLES: &[&str] = &[
+    "PATH",
+    "XDG_DATA_DIRS",
+    "LD_LIBRARY_PATH",
+    "QML_IMPORT_PATH",
+    "QT_PLUGIN_PATH",
 ];
 
 /// Names in `XDG_CURRENT_DESKTOP`, for `OnlyShowIn` and `NotShowIn`
@@ -157,6 +167,21 @@ impl Environment {
                 }
             };
             self.set(name, value);
+        }
+    }
+
+    /// Gives this process the variables that find what is installed, as its
+    /// children get them: settei looks for schemas in `XDG_DATA_DIRS`.
+    ///
+    /// # Safety
+    ///
+    /// No other thread may be running.
+    pub(crate) unsafe fn export_install_dirs(&self) {
+        for name in INSTALL_VARIABLES {
+            if let Some(value) = self.get(name) {
+                // SAFETY: the caller runs no other thread
+                unsafe { std::env::set_var(name, value) };
+            }
         }
     }
 

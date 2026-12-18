@@ -11,7 +11,8 @@ depend on the backend: how the keyboard, mice and touchpads behave, what the
 power keys and the lid switch do, and the settings that say so. The keyboard
 shortcuts are in [keybindings](keybindings.md). The tty backend document
 describes how it holds the keys and the lid, and how it turns the built-in
-screen off.
+screen off. With `--greeter` it runs the login screen for greetd instead of the
+shell: see [the greeter](greeter.md).
 
 ## Input devices
 

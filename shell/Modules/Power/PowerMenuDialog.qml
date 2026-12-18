@@ -68,8 +68,8 @@ ModalDialog {
         PowerItem {
             text: qsTr("Log out…")
             icon.name: MD.Symbols.logout
-            visible: PowerActions.canLogout
-            onTriggered: dialog.confirm(PowerActions.logOut)
+            visible: SessionActions.canLogout
+            onTriggered: dialog.confirm(SessionActions.logOut)
         }
     }
 

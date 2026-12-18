@@ -50,7 +50,7 @@ DetailPage {
     DeviceRow {
         text: qsTr("Log out…")
         iconName: MD.Symbols.logout
-        visible: PowerActions.canLogout
-        onClicked: page.confirm(PowerActions.logOut)
+        visible: SessionActions.canLogout
+        onClicked: page.confirm(SessionActions.logOut)
     }
 }

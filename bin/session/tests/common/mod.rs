@@ -270,12 +270,14 @@ fn write_script(path: &Path, text: &str) {
 const COMPOSITOR: &str = r#"#!/bin/bash
 dir="$FLUO_TEST_DIR"
 echo $$ >> "$dir/pids"
+printf '%s\n' "$@" > "$dir/compositor.args"
 env > "$dir/compositor.env.tmp" && mv "$dir/compositor.env.tmp" "$dir/compositor.env"
 case "$FLUO_TEST_COMPOSITOR" in
     exit) exit 3 ;;
     close) exec {FLUO_READY_FD}>&-; exit 0 ;;
 esac
 trap 'echo compositor-stopped >> "$dir/log"; exit 0' TERM
+: > "$dir/compositor.trapped"
 echo "WAYLAND_DISPLAY=wayland-test" >&"$FLUO_READY_FD"
 if [ -n "$FLUO_TEST_DISPLAY" ]; then
     sleep 0.5

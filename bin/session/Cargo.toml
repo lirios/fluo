@@ -13,6 +13,7 @@ fluo-logind = { path = "../../crates/logind" }
 fluo-xdg = { path = "../../crates/xdg" }
 futures-util = "0.3"
 rustix = { version = "1", features = ["fs", "pipe", "process"] }
+serde_json = "1"
 # The Qt bridge is for QML; the session only reads settings
 settei = { git = "https://github.com/lirios/settei.git", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }

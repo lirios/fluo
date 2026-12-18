@@ -40,7 +40,7 @@ use crate::{
 };
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct Options {
@@ -111,10 +111,11 @@ enum Outcome {
     Failed(String),
 }
 
-struct Signals(Signal, Signal, Signal);
+/// The signals that end what runs
+pub(crate) struct Signals(Signal, Signal, Signal);
 
 impl Signals {
-    fn new() -> io::Result<Self> {
+    pub(crate) fn new() -> io::Result<Self> {
         Ok(Self(
             signal(SignalKind::terminate())?,
             signal(SignalKind::interrupt())?,
@@ -122,7 +123,7 @@ impl Signals {
         ))
     }
 
-    async fn recv(&mut self) {
+    pub(crate) async fn recv(&mut self) {
         tokio::select! {
             _ = self.0.recv() => {}
             _ = self.1.recv() => {}
@@ -131,12 +132,11 @@ impl Signals {
     }
 }
 
-pub(crate) async fn run(options: Options) -> ExitCode {
+pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     println!("Fluo session {}", env!("CARGO_PKG_VERSION"));
     let (events_tx, mut events) = mpsc::unbounded_channel();
     let (locale_tx, mut locale_changes) = mpsc::unbounded_channel();
 
-    let mut env = Environment::from_process(options.nested);
     let locale = Locale::load(locale_tx).await;
     locale.apply(&mut env);
     let state = Arc::new(State::new(env));
@@ -279,7 +279,7 @@ pub(crate) async fn run(options: Options) -> ExitCode {
     }
 }
 
-fn fail(error: impl std::fmt::Display) -> ExitCode {
+pub(crate) fn fail(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("fluo-session: {error}");
     ExitCode::FAILURE
 }

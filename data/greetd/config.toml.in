@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# greetd configuration that shows the Fluo greeter. Copy it to
+# /etc/greetd/config.toml.
+
+[terminal]
+vt = 1
+
+[default_session]
+# fluo-session runs the greeter, and ends when the user has logged in
+command = "@BINDIR@/fluo-session --greeter"
+user = "greeter"

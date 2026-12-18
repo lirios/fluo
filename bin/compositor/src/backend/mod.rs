@@ -8,7 +8,7 @@ mod winit;
 
 use std::{error::Error, ffi::OsString};
 
-use crate::ready::Ready;
+use crate::{ready::Ready, shell::Role};
 
 /// Names the backend when there is no `--backend`
 const BACKEND_VAR: &str = "FLUO_COMPOSITOR_BACKEND";
@@ -39,19 +39,34 @@ impl Kind {
     }
 }
 
+/// What the command line and the environment ask for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Options {
+    pub(crate) kind: Kind,
+    /// Runs the greeter instead of the shell, for greetd: see
+    /// docs/architecture/greeter.md
+    pub(crate) greeter: bool,
+}
+
 /// Chooses the backend from the arguments (without the program name), then
 /// from `FLUO_COMPOSITOR_BACKEND`, then from what Fluo runs in: a window in
-/// another desktop when it has a display, else a console.
-pub(crate) fn select(
+/// another desktop when it has a display, else a console. `--greeter` is the
+/// only other argument.
+pub(crate) fn parse(
     args: impl IntoIterator<Item = OsString>,
     var: impl Fn(&str) -> Option<OsString>,
-) -> Result<Kind, String> {
+) -> Result<Options, String> {
     let mut chosen = None;
+    let mut greeter = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg
             .into_string()
             .map_err(|arg| format!("invalid argument {}", arg.to_string_lossy()))?;
+        if arg == "--greeter" {
+            greeter = true;
+            continue;
+        }
         let name = match arg.strip_prefix("--backend") {
             Some("") => args
                 .next()
@@ -63,23 +78,31 @@ pub(crate) fn select(
         };
         chosen = Some(Kind::parse(&name)?);
     }
-    if let Some(kind) = chosen {
-        return Ok(kind);
-    }
-    if let Some(name) = var(BACKEND_VAR).filter(|name| !name.is_empty()) {
-        return Kind::parse(&name.to_string_lossy())
-            .map_err(|error| format!("{BACKEND_VAR}: {error}"));
-    }
-    let nested = ["WAYLAND_DISPLAY", "DISPLAY"]
-        .into_iter()
-        .any(|name| var(name).is_some_and(|value| !value.is_empty()));
-    Ok(if nested { Kind::Winit } else { Kind::Tty })
+    let kind = match chosen {
+        Some(kind) => kind,
+        None => match var(BACKEND_VAR).filter(|name| !name.is_empty()) {
+            Some(name) => Kind::parse(&name.to_string_lossy())
+                .map_err(|error| format!("{BACKEND_VAR}: {error}"))?,
+            None => {
+                let nested = ["WAYLAND_DISPLAY", "DISPLAY"]
+                    .into_iter()
+                    .any(|name| var(name).is_some_and(|value| !value.is_empty()));
+                if nested { Kind::Winit } else { Kind::Tty }
+            }
+        },
+    };
+    Ok(Options { kind, greeter })
 }
 
-pub(crate) fn run(kind: Kind, ready: Ready) -> Result<(), Box<dyn Error>> {
-    match kind {
-        Kind::Winit => winit::run(ready),
-        Kind::Tty => tty::run(ready),
+pub(crate) fn run(options: Options, ready: Ready) -> Result<(), Box<dyn Error>> {
+    let role = if options.greeter {
+        Role::Greeter
+    } else {
+        Role::Session
+    };
+    match options.kind {
+        Kind::Winit => winit::run(ready, role),
+        Kind::Tty => tty::run(ready, role),
     }
 }
 
@@ -89,6 +112,13 @@ mod tests {
 
     fn args(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    fn select(
+        args: impl IntoIterator<Item = OsString>,
+        var: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Kind, String> {
+        parse(args, var).map(|options| options.kind)
     }
 
     /// Variables as a lookup, for the ones given and nothing else
@@ -136,6 +166,21 @@ mod tests {
             assert_eq!(select(args(&[]), env(&[(var, "x")])), Ok(Kind::Winit));
             assert_eq!(select(args(&[]), env(&[(var, "")])), Ok(Kind::Tty));
         }
+    }
+
+    #[test]
+    fn the_greeter_is_asked_for_with_an_argument() {
+        let options = |given: &[&str]| parse(args(given), env(&[])).unwrap();
+        assert!(!options(&[]).greeter);
+        assert!(options(&["--greeter"]).greeter);
+        // In any order, next to the backend
+        let both = options(&["--greeter", "--backend", "winit"]);
+        assert_eq!((both.kind, both.greeter), (Kind::Winit, true));
+        let both = options(&["--backend=tty", "--greeter"]);
+        assert_eq!((both.kind, both.greeter), (Kind::Tty, true));
+        // The environment does not ask for it: a session must never become one
+        let vars = [("FLUO_GREETER", "1")];
+        assert!(!parse(args(&[]), env(&vars)).unwrap().greeter);
     }
 
     #[test]

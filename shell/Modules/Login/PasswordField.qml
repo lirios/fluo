@@ -10,6 +10,12 @@ MD.TextField {
 
     signal authenticationRequested
 
+    // Whether it waits for the answer to a PAM or greetd question
+    property bool busy: false
+    property bool failed: false
+    property string errorMessage: ""
+    // False for answers that are not secret, such as a user name
+    property bool secret: true
     property bool passwordVisible: false
 
     function reset() {
@@ -19,17 +25,18 @@ MD.TextField {
 
     focus: true
 
-    enabled: !LockScreenState.authenticating
-    placeholderText: qsTr("Enter your password")
+    enabled: !busy
+    placeholderText: secret ? qsTr("Enter your password") : ""
     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-    echoMode: passwordVisible ? MD.TextField.Normal : MD.TextField.Password
+    echoMode: passwordVisible || !secret ? MD.TextField.Normal : MD.TextField.Password
 
-    supportingText: LockScreenState.authenticating ? qsTr("Authenticating...") : ""
-    error: LockScreenState.failed
-    errorText: LockScreenState.failed ? LockScreenState.errorMessage || qsTr("Authentication failed") : ""
+    supportingText: busy ? qsTr("Authenticating...") : ""
+    error: failed
+    errorText: failed ? errorMessage || qsTr("Authentication failed") : ""
 
     trailing: Row {
         MD.IconButton {
+            visible: passwordField.secret
             icon.name: passwordField.passwordVisible ? "visibility_off" : "visibility"
             onClicked: {
                 passwordField.passwordVisible = !passwordField.passwordVisible;

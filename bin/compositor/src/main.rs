@@ -23,9 +23,9 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // Before anything can start a child that would inherit the pipe
     let ready = ready::Ready::from_env();
-    let result = backend::select(std::env::args_os().skip(1), |name| std::env::var_os(name))
+    let result = backend::parse(std::env::args_os().skip(1), |name| std::env::var_os(name))
         .map_err(Into::into)
-        .and_then(|kind| backend::run(kind, ready));
+        .and_then(|options| backend::run(options, ready));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

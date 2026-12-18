@@ -33,6 +33,14 @@ impl<B> Runtime<B> {
     }
 }
 
+/// Ends the compositor from outside its backend, with the error that made it
+pub(crate) fn stop<B>(runtime: &mut Runtime<B>, error: Option<Box<dyn Error>>) {
+    runtime.aurora.quit = true;
+    if let Some(error) = error {
+        runtime.error.get_or_insert(error);
+    }
+}
+
 pub(crate) fn register_wayland<B: 'static>(
     event_loop: &EventLoop<Runtime<B>>,
     display: &Display<Aurora>,

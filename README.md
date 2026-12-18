@@ -156,6 +156,12 @@ or select Fluo in a display manager. Ctrl+Alt+F1 to F12 switch consoles.
 `winit` when `WAYLAND_DISPLAY` or `DISPLAY` is set, and `tty` when not. See
 [the tty backend](docs/architecture/tty-backend.md).
 
+### Log in with greetd
+
+`fluo-session --greeter` runs the login screen for greetd, from
+`shell/greeter.qml`. See [the greeter](docs/architecture/greeter.md), which also
+has how to try it in a window with `tools/mock-greetd.py`.
+
 ### Run from a terminal
 
 Start the compositor from the repository root. It starts Quickshell from
@@ -211,6 +217,9 @@ modules and how to open them over D-Bus.
 portal backend, which D-Bus activation starts, and how to run it from the
 source tree.
 
+[docs/architecture/greeter.md](docs/architecture/greeter.md) describes the login
+screen for greetd.
+
 [docs/architecture/tty-backend.md](docs/architecture/tty-backend.md) describes
 the compositor's backends, how it takes control of its login session, and how
 it handles screens, frames and console switches.
@@ -235,7 +244,7 @@ it handles screens, frames and console switches.
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `crates/qml-plugin/` | What the QML modules share to be Qt plugins that Cargo builds. |
 | `protocols/` | Wayland protocols private to Fluo. |
-| `shell/` | Quickshell QML shell. |
+| `shell/` | Quickshell QML shell, and the greeter for greetd (`greeter.qml`). |
 | `imports/` | QML modules written in Rust, such as `Fluo.Services.AccountsService`, `Fluo.Services.Polkit`, `Fluo.Session` and `Fluo.Compositor`. |
 | `tests/` | Tests for the QML modules. |
 | `wallpapers/` | Bundled light and dark wallpaper artwork. |

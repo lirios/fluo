@@ -19,13 +19,13 @@ use crate::{
     keybindings, peripherals,
     ready::Ready,
     runtime::{self, Runtime},
-    shell,
+    shell::{self, Role},
     state::Aurora,
 };
 
 type GraphicsBackend = WinitGraphicsBackend<GlesRenderer>;
 
-pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::<Runtime<GraphicsBackend>>::try_new()?;
     let display = Display::new()?;
     let display_handle = display.handle();
@@ -110,7 +110,9 @@ pub(crate) fn run(mut ready: Ready) -> Result<(), Box<dyn Error>> {
         &handle,
         display_handle,
         socket_name,
+        role,
         |runtime: &mut Runtime<GraphicsBackend>| runtime.aurora.is_locked(),
+        runtime::stop,
     )?;
     runtime::run(event_loop, runtime, |runtime| {
         runtime.aurora.import_dmabufs(runtime.backend.renderer());

@@ -29,7 +29,7 @@ T.AbstractButton {
             anchors.fill: parent
             radius: parent.radius
             color: control.contentColor
-            opacity: control.down ? 0.12 : control.hovered ? 0.08 : 0
+            opacity: control.down ? 0.12 : control.hovered || control.visualFocus ? 0.08 : 0
         }
     }
 }

@@ -6,20 +6,12 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Fluo.Services.Computer
-import Fluo.Session
 
 // What the user can do with the power of the computer. The actions that need
 // to be confirmed have the title, text and confirmText of the dialog, and the
-// run() function to call, for PowerState.request().
+// run() function to call, for PowerState.request(). Logging out is in
+// SessionActions.
 Singleton {
-    id: actions
-
-    // Not set when the shell runs under another compositor
-    readonly property string compositorPid: Quickshell.env("FLUO_COMPOSITOR_PID") ?? ""
-
-    // Without fluo-session, ending the compositor ends the session
-    readonly property bool canLogout: Session.canLogout || compositorPid !== ""
-
     readonly property var restart: ({
             title: qsTr("Restart?"),
             text: qsTr("The computer will restart"),
@@ -32,17 +24,5 @@ Singleton {
             text: qsTr("The computer will shut down"),
             confirmText: qsTr("Shut down"),
             run: () => Computer.powerOff()
-        })
-
-    readonly property var logOut: ({
-            title: qsTr("Log out?"),
-            text: qsTr("You will be logged out"),
-            confirmText: qsTr("Log out"),
-            run: () => {
-                if (Session.canLogout)
-                    Session.logout();
-                else
-                    Quickshell.execDetached(["kill", "-TERM", actions.compositorPid]);
-            }
         })
 }

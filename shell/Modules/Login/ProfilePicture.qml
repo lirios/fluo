@@ -5,9 +5,14 @@ import QtQuick
 import QtQuick.Effects
 import Quickshell.Widgets
 import Fluid as MD
-import Fluo.Services.AccountsService
 
 Item {
+    id: picture
+
+    property url source
+    // For the avatar shown when there is no picture: see GenericAvatar
+    property string name
+
     implicitWidth: image.implicitWidth
     implicitHeight: image.implicitHeight
 
@@ -17,7 +22,7 @@ Item {
         anchors.fill: parent
         asynchronous: true
         implicitSize: 256
-        source: Accounts.currentUser?.iconSource ?? ""
+        source: picture.source
         visible: false
     }
 
@@ -34,6 +39,7 @@ Item {
 
     GenericAvatar {
         anchors.fill: parent
+        name: picture.name
         visible: image.source.toString() === "" || image.status === Image.Error
     }
 

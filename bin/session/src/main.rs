@@ -4,6 +4,7 @@
 mod autostart;
 mod compositor;
 mod environment;
+mod greeter;
 mod launcher;
 mod locale;
 mod logind;
@@ -11,6 +12,7 @@ mod manager;
 mod process;
 mod screensaver;
 mod session;
+mod sessions;
 mod systemd;
 
 use std::{
@@ -24,7 +26,7 @@ use std::{
 
 use clap::Parser;
 
-use crate::environment::BUS_MARKER;
+use crate::environment::{BUS_MARKER, Environment};
 
 /// The Fluo session manager
 #[derive(Parser)]
@@ -33,6 +35,10 @@ struct Cli {
     /// Do not use systemd --user to start the graphical session
     #[arg(long)]
     no_systemd: bool,
+
+    /// Run the login screen for greetd instead of a session
+    #[arg(long, conflicts_with_all = ["no_systemd", "logout"])]
+    greeter: bool,
 
     /// Ask the running session to log out
     #[arg(long, conflicts_with = "no_systemd")]
@@ -67,6 +73,11 @@ fn main() -> ExitCode {
 
     let is_set = |name: &str| env::var_os(name).is_some_and(|value| !value.is_empty());
     let nested = is_set("WAYLAND_DISPLAY") || is_set("DISPLAY");
+    // A login screen has no use for a bus, so it does not start one
+    if cli.greeter {
+        return block_on(greeter::run(environment(nested), cli.args));
+    }
+
     let private_bus = is_set(BUS_MARKER);
     // The bus of the desktop Fluo runs in would activate apps on that desktop
     if !private_bus && (nested || !is_set("DBUS_SESSION_BUS_ADDRESS")) {
@@ -75,22 +86,33 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("fluo-session: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    runtime.block_on(session::run(session::Options {
+    let options = session::Options {
         no_systemd: cli.no_systemd,
         nested,
         private_bus,
         compositor_args: cli.args,
-    }))
+    };
+    block_on(session::run(environment(nested), options))
+}
+
+// The environment for what runs, of which this process needs the install
+// directories before it reads any settings
+fn environment(nested: bool) -> Environment {
+    let env = Environment::from_process(nested);
+    // SAFETY: only main calls this, before it builds the runtime, so this is
+    // the only thread
+    unsafe { env.export_install_dirs() };
+    env
+}
+
+fn block_on(future: impl Future<Output = ExitCode>) -> ExitCode {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(future),
+        Err(error) => session::fail(error),
+    }
 }
 
 // Only returns on error

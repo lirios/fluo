@@ -339,6 +339,8 @@ impl Workspace {
             ("LIBEXECDIR", layout.libexec.display().to_string()),
         ];
         for (source, dir) in [
+            // A sample to copy to /etc/greetd: see docs/architecture/greeter.md
+            ("data/greetd/config.toml", data.join("fluo/greetd")),
             (
                 "data/applications/io.liri.Fluo.Settings.desktop",
                 data.join("applications"),
