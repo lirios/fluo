@@ -56,8 +56,11 @@ they are only available to an installed shell. The settings schemas are
 compiled by `settei-compile-schemas`, from
 [settei](https://github.com/lirios/settei), when it is installed.
 
-After installing into a custom prefix, source the generated environment
-script before launching Fluo from your terminal:
+`fluo-session` adds the prefix to the environment of the session, so Fluid and
+Settei are found when installed next to Fluo: see
+[the session](docs/architecture/session.md#environment). To run Fluo's other
+programs from a terminal outside it, after installing into a custom prefix,
+source the generated environment script:
 
 ```sh
 cargo xtask install --prefix "$HOME/.local"

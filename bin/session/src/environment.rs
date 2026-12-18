@@ -40,20 +40,46 @@ const NOT_UPLOADED: &[&str] = &[
     "FLUO_READY_FD",
 ];
 
+/// Where Fluo is installed, with Fluid and Settei next to it
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InstallDirs {
+    bin: Option<PathBuf>,
+    lib: Option<PathBuf>,
+    data: Option<PathBuf>,
+    qml: Option<PathBuf>,
+}
+
+impl InstallDirs {
+    /// The directories that `cargo xtask` built this program for
+    fn from_build() -> Self {
+        Self {
+            bin: option_env!("FLUO_INSTALL_BINDIR").map(PathBuf::from),
+            lib: option_env!("FLUO_INSTALL_LIBDIR").map(PathBuf::from),
+            data: option_env!("FLUO_INSTALL_DATADIR").map(PathBuf::from),
+            qml: option_env!("FLUO_INSTALL_QMLDIR").map(PathBuf::from),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Environment {
     vars: BTreeMap<OsString, OsString>,
+    // Variables that exist only because of the install directories
+    introduced: Vec<&'static str>,
 }
 
 impl Environment {
     /// The environment of this process, completed for the session
     pub(crate) fn from_process(nested: bool) -> Self {
-        Self::new(std::env::vars_os(), nested)
+        let mut env = Self::new(std::env::vars_os(), nested);
+        env.add_install_dirs(&InstallDirs::from_build());
+        env
     }
 
     pub(crate) fn new(vars: impl IntoIterator<Item = (OsString, OsString)>, nested: bool) -> Self {
         let mut env = Self {
             vars: vars.into_iter().collect(),
+            introduced: Vec::new(),
         };
         env.set_defaults();
         for (name, value) in SESSION_VARIABLES {
@@ -91,6 +117,53 @@ impl Environment {
         if self.is_empty("XDG_CONFIG_DIRS") {
             self.set("XDG_CONFIG_DIRS", "/etc/xdg");
         }
+    }
+
+    /// Makes what is installed under a prefix such as `/usr/local` be found,
+    /// by us and by everything the session starts
+    fn add_install_dirs(&mut self, dirs: &InstallDirs) {
+        let plugins = dirs.lib.as_ref().map(|lib| lib.join("qt6/plugins"));
+        // Programs and data of the prefix come before the system's, as usual.
+        // Elsewhere what the environment already names wins.
+        for (name, dir, first) in [
+            ("PATH", &dirs.bin, true),
+            ("XDG_DATA_DIRS", &dirs.data, true),
+            // Fluid's QML plugins do not say where its libraries are
+            ("LD_LIBRARY_PATH", &dirs.lib, false),
+            ("QML_IMPORT_PATH", &dirs.qml, false),
+            ("QT_PLUGIN_PATH", &plugins, false),
+        ] {
+            // The system already searches its own directories
+            let Some(dir) = dir
+                .as_deref()
+                .filter(|dir| !is_system_dir(dir) && dir.is_dir())
+            else {
+                continue;
+            };
+            let value = match self.get(name).filter(|value| !value.is_empty()) {
+                Some(value) if std::env::split_paths(value).any(|other| other == dir) => continue,
+                Some(value) => {
+                    let mut parts = [dir.as_os_str(), value];
+                    if !first {
+                        parts.reverse();
+                    }
+                    parts.join(OsStr::new(":"))
+                }
+                // A PATH of one directory would hide the system's programs
+                None if name == "PATH" => continue,
+                None => {
+                    self.introduced.push(name);
+                    dir.into()
+                }
+            };
+            self.set(name, value);
+        }
+    }
+
+    /// The variables to take away from systemd on logout, besides
+    /// [`SESSION_VARIABLES`]
+    pub(crate) fn introduced(&self) -> &[&'static str] {
+        &self.introduced
     }
 
     fn is_empty(&self, name: &str) -> bool {
@@ -161,6 +234,10 @@ impl Environment {
             .map(|dir| dir.join(program))
             .find(|path| is_executable(path))
     }
+}
+
+fn is_system_dir(dir: &Path) -> bool {
+    dir.starts_with("/usr") && !dir.starts_with("/usr/local")
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -251,6 +328,60 @@ mod tests {
         for name in ["XDG_SESSION_ID", "XDG_SESSION_CLASS", "BASH_FUNC_foo%%"] {
             assert!(!names.contains(&name.to_owned()), "{name}");
         }
+    }
+
+    fn install_dirs(prefix: &Path) -> InstallDirs {
+        let dirs = InstallDirs {
+            bin: Some(prefix.join("bin")),
+            lib: Some(prefix.join("lib64")),
+            data: Some(prefix.join("share")),
+            qml: Some(prefix.join("lib64/qt6/qml")),
+        };
+        for dir in [&dirs.bin, &dirs.data, &dirs.qml].into_iter().flatten() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        dirs
+    }
+
+    #[test]
+    fn adds_the_install_directories() {
+        let prefix = tempfile::tempdir().unwrap();
+        let dirs = install_dirs(prefix.path());
+        let at = |dir: &str| prefix.path().join(dir).display().to_string();
+        let mut env = env(
+            &[("PATH", "/usr/bin"), ("QML_IMPORT_PATH", "/my/modules")],
+            false,
+        );
+        env.add_install_dirs(&dirs);
+
+        let path = format!("{}:/usr/bin", at("bin"));
+        assert_eq!(env.get_str("PATH"), Some(path.as_str()));
+        let data = format!("{}:/usr/local/share/:/usr/share/", at("share"));
+        assert_eq!(env.get_str("XDG_DATA_DIRS"), Some(data.as_str()));
+        let qml = format!("/my/modules:{}", at("lib64/qt6/qml"));
+        assert_eq!(env.get_str("QML_IMPORT_PATH"), Some(qml.as_str()));
+        assert_eq!(env.get_str("LD_LIBRARY_PATH"), Some(at("lib64").as_str()));
+        // There are no plugins there
+        assert_eq!(env.get("QT_PLUGIN_PATH"), None);
+        assert_eq!(env.introduced(), ["LD_LIBRARY_PATH"]);
+
+        // Nothing is named twice
+        let before = env.clone();
+        env.add_install_dirs(&dirs);
+        assert_eq!(env, before);
+    }
+
+    #[test]
+    fn leaves_the_system_directories_to_the_system() {
+        let mut env = env(&[("PATH", "/bin")], false);
+        let before = env.clone();
+        env.add_install_dirs(&InstallDirs {
+            bin: Some("/usr/bin".into()),
+            lib: Some("/usr/lib".into()),
+            data: Some("/usr/share".into()),
+            qml: Some("/usr/lib/qt6/qml".into()),
+        });
+        assert_eq!(env, before);
     }
 
     #[test]

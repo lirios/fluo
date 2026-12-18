@@ -120,6 +120,15 @@ run.
 - **XDG base directories:** `XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
   `XDG_CACHE_HOME`, `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` get their
   specification defaults when unset or empty.
+- **Install directories:** a prefix such as `/usr/local` is not searched by Qt
+  or the dynamic linker, so the session adds where it was built to be
+  installed, together with Fluid and Settei: `bin` to `PATH` and `share` to
+  `XDG_DATA_DIRS`, first, and the library, QML module and Qt plugin directories
+  to `LD_LIBRARY_PATH`, `QML_IMPORT_PATH` and `QT_PLUGIN_PATH`, last. It leaves
+  out directories that do not exist and those under `/usr` but not
+  `/usr/local`. `LD_LIBRARY_PATH` is needed because Fluid's QML plugins do not
+  say where its libraries are. On logout, systemd is told to forget the
+  variables that only exist because of this.
 - **Always set:** `XDG_CURRENT_DESKTOP=Fluo`, `XDG_SESSION_DESKTOP=fluo`,
   `DESKTOP_SESSION=fluo`, `XDG_SESSION_TYPE=wayland` and
   `QT_QPA_PLATFORM=wayland`.

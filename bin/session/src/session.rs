@@ -418,6 +418,7 @@ async fn stop_applications(state: &State) {
             }
             let mut names: Vec<&str> = SESSION_VARIABLES.iter().map(|(name, _)| *name).collect();
             names.extend(["WAYLAND_DISPLAY", "DISPLAY"]);
+            names.extend(state.env().introduced());
             if let Err(error) = systemd.unset_environment(&names).await {
                 eprintln!("Could not clean up the systemd environment: {error}");
             }

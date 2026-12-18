@@ -206,8 +206,12 @@ impl Workspace {
             .env("CARGO_TARGET_DIR", &self.target)
             .env_remove("CXX_QT_EXPORT_DIR")
             // The shell only takes calls for dialogs from the portal where it
-            // is installed, and fluo-settings looks for QML modules there
+            // is installed. fluo-session puts the other directories in the
+            // session's environment, and fluo-settings looks for QML modules
             .env("FLUO_PORTAL_PATH", layout.libexec.join(PORTAL))
+            .env("FLUO_INSTALL_BINDIR", &layout.bin)
+            .env("FLUO_INSTALL_LIBDIR", &layout.lib)
+            .env("FLUO_INSTALL_DATADIR", &layout.data)
             .env("FLUO_INSTALL_QMLDIR", &layout.qml)
             .arg(subcommand);
         if !options.debug {
