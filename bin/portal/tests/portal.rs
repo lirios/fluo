@@ -1105,6 +1105,103 @@ async fn asks_before_installing_a_launcher() {
     assert_eq!(token, 2);
 }
 
+/// The login session, which says whether the screen is locked
+#[derive(Default)]
+struct LoginSession {
+    locked: bool,
+}
+
+#[interface(name = "org.freedesktop.login1.Session")]
+impl LoginSession {
+    #[zbus(property)]
+    fn id(&self) -> String {
+        "1".into()
+    }
+
+    #[zbus(property)]
+    fn locked_hint(&self) -> bool {
+        self.locked
+    }
+}
+
+/// logind, as far as finding the session goes
+struct Sessions;
+
+#[interface(name = "org.freedesktop.login1.Manager")]
+impl Sessions {
+    fn get_session(&self, _id: &str) -> OwnedObjectPath {
+        ObjectPath::from_static_str_unchecked("/org/freedesktop/login1/session/_1").into()
+    }
+}
+
+/// The `screensaver-active` of the next state, which is for `session`
+async fn state(states: &mut zbus::proxy::SignalStream<'_>, session: &ObjectPath<'_>) -> bool {
+    let signal = next_signal(states).await;
+    let (handle, state): (OwnedObjectPath, Options) = signal.body().deserialize().unwrap();
+    assert_eq!(handle.as_str(), session.as_str());
+    assert_eq!(*state["session-state"], Value::from(1u32));
+    matches!(*state["screensaver-active"], Value::Bool(true))
+}
+
+#[tokio::test]
+async fn tells_monitors_when_the_screen_is_locked() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let logind = serve(
+        &fixture,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        Sessions,
+    )
+    .await;
+    let objects = logind.object_server();
+    let auto = "/org/freedesktop/login1/session/auto";
+    objects.at(auto, LoginSession::default()).await.unwrap();
+    let path = "/org/freedesktop/login1/session/_1";
+    objects.at(path, LoginSession::default()).await.unwrap();
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let inhibit = Proxy::new(&connection, NAME, PATH, INHIBIT).await.unwrap();
+    let mut states = inhibit.receive_signal("StateChanged").await.unwrap();
+
+    let session = handle("monitor");
+    let response: u32 = call(
+        &connection,
+        INHIBIT,
+        "CreateMonitor",
+        &(handle("m1"), &session, APP, ""),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response, 0);
+    assert!(!state(&mut states, &session).await);
+
+    let login = objects.interface::<_, LoginSession>(path).await.unwrap();
+    for locked in [true, false] {
+        login.get_mut().await.locked = locked;
+        login
+            .get()
+            .await
+            .locked_hint_changed(login.signal_emitter())
+            .await
+            .unwrap();
+        assert_eq!(state(&mut states, &session).await, locked);
+    }
+
+    let close = || {
+        connection.call_method(
+            Some(NAME),
+            session.clone(),
+            Some("org.freedesktop.impl.portal.Session"),
+            "Close",
+            &(),
+        )
+    };
+    close().await.unwrap();
+    assert!(close().await.is_err(), "the monitor is gone");
+}
+
 #[tokio::test]
 async fn takes_the_user_from_the_password_database_without_accountsservice() {
     let Some(mut fixture) = Fixture::new() else {
@@ -1411,6 +1508,11 @@ async fn refuses_every_call_from_other_programs() {
     refused(c, called, DYNAMIC_LAUNCHER, "PrepareInstall", &prepare).await;
     let token = (APP, &none);
     refused(c, called, DYNAMIC_LAUNCHER, "RequestInstallToken", &token).await;
+
+    let session = handle("monitor");
+    let monitor = (&request, &session, APP, "");
+    refused(c, called, INHIBIT, "CreateMonitor", &monitor).await;
+    refused(c, called, INHIBIT, "QueryEndResponse", &(&session,)).await;
 
     // Nothing is left out: every method the backend exports was tried
     let xml = fdo::IntrospectableProxy::builder(c)

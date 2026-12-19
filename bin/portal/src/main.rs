@@ -90,6 +90,7 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     server.at(PATH, email::Email).await?;
     let inhibit = inhibit::Inhibit::default();
     let inhibitors = inhibit.requests();
+    let monitors = inhibit.monitors();
     server.at(PATH, inhibit).await?;
     let files = Arc::new(files::Files::new());
     let notification = notification::Notification::new(&connection, files.clone()).await?;
@@ -108,7 +109,11 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(settings::follow(connection.clone(), changes));
     tokio::spawn(lockdown::follow(connection.clone(), locked));
     tokio::spawn(notification::follow(connection.clone()));
-    tokio::spawn(inhibit::release_when_gone(connection.clone(), inhibitors));
+    tokio::spawn(inhibit::release_when_gone(
+        connection.clone(),
+        inhibitors,
+        monitors,
+    ));
 
     let dbus = DBusProxy::new(&connection).await?;
     let mut lost = dbus.receive_name_lost().await?;

@@ -99,7 +99,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` and a dialog of the shell's |
 | `DynamicLauncher` | 1 | A dialog of the shell's |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
-| `Inhibit` | | logind inhibitor locks |
+| `Inhibit` | | logind inhibitor locks and the session's `LockedHint` |
 | `Lockdown` | | Settei |
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
@@ -237,8 +237,17 @@ its handle. `Close` releases the lock and removes the object. If the caller,
 xdg-desktop-portal, leaves the bus without closing, its locks are released
 too.
 
-**`CreateMonitor`** and `QueryEndResponse` are not implemented: fluo-session
-has no query-end phase to report.
+**`CreateMonitor`** exports `org.freedesktop.impl.portal.Session` at the
+session handle. `StateChanged` then says whether the screen is locked,
+`screensaver-active`, which follows the `LockedHint` of the login session, once
+after the call and each time it changes. `session-state` is always 1, running:
+fluo-session has no query-end phase to report, so `QueryEndResponse` is
+accepted and does nothing. A monitor lasts until `Close`, or until the caller
+leaves the bus.
+
+The login session is that of `XDG_SESSION_ID`. The backend does not get that
+variable from fluo-session, so it asks logind for the session it shows for the
+user. In a nested session, that is the host's.
 
 ### Lockdown
 
