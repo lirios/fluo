@@ -96,7 +96,7 @@ RowLayout {
         id: statusPill
 
         open: quickSettings.visible
-        Accessible.name: qsTr("Quick settings, %1").arg(Qt.formatDateTime(clock.date, "HH:mm"))
+        Accessible.name: qsTr("Quick settings, %1, %2").arg(userIndicator.displayName).arg(Qt.formatDateTime(clock.date, "HH:mm"))
 
         onClicked: quickSettings.visible = !quickSettings.visible
 
@@ -127,6 +127,12 @@ RowLayout {
                 anchors.verticalCenter: parent.verticalCenter
                 date: clock.date
                 color: statusPill.contentColor
+            }
+
+            UserIndicator {
+                id: userIndicator
+
+                anchors.verticalCenter: parent.verticalCenter
             }
         }
 
