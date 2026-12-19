@@ -29,6 +29,7 @@ const APP_CHOOSER: &str = "org.freedesktop.impl.portal.AppChooser";
 const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
 const EMAIL: &str = "org.freedesktop.impl.portal.Email";
 const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
+const LOCKDOWN: &str = "org.freedesktop.impl.portal.Lockdown";
 const NOTIFICATION: &str = "org.freedesktop.impl.portal.Notification";
 const SETTINGS: &str = "org.freedesktop.impl.portal.Settings";
 const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
@@ -99,13 +100,14 @@ async fn exports_only_the_interfaces_it_implements() {
         BACKGROUND,
         EMAIL,
         INHIBIT,
+        LOCKDOWN,
         NOTIFICATION,
         SETTINGS,
         WALLPAPER,
     ] {
         assert!(xml.contains(&format!("\"{iface}\"")), "{iface} is missing");
     }
-    for iface in ["Lockdown", "FileChooser", "Account", "Screenshot"] {
+    for iface in ["FileChooser", "Print", "Account", "Screenshot"] {
         assert!(!xml.contains(iface), "{iface} is exported");
     }
 
@@ -724,6 +726,49 @@ async fn reports_application_states() {
 }
 
 #[tokio::test]
+async fn keeps_what_is_locked_down() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let lockdown = Proxy::new(&connection, NAME, PATH, LOCKDOWN).await.unwrap();
+
+    for name in [
+        "disable-printing",
+        "disable-save-to-disk",
+        "disable-application-handlers",
+        "disable-location",
+        "disable-camera",
+        "disable-microphone",
+        "disable-sound-output",
+    ] {
+        assert!(
+            !lockdown.get_property::<bool>(name).await.unwrap(),
+            "{name}"
+        );
+    }
+
+    let mut changes = lockdown
+        .receive_property_changed::<bool>("disable-camera")
+        .await;
+    lockdown.set_property("disable-camera", true).await.unwrap();
+    let change = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let change = changes.next().await.unwrap();
+            if change.get().await.unwrap() {
+                break;
+            }
+        }
+    });
+    change.await.expect("no change was announced");
+    // It is a setting of Fluo's like any other
+    let key = ("io.liri.fluo.lockdown", "disable-camera");
+    let value: OwnedValue = call(&connection, SETTINGS, "Read", &key).await.unwrap();
+    assert_eq!(*value, Value::from(true));
+}
+
+#[tokio::test]
 async fn replaces_a_running_backend_only_when_asked() {
     let Some(mut fixture) = Fixture::new() else {
         return;
@@ -990,6 +1035,13 @@ async fn refuses_every_call_from_other_programs() {
     refused(c, called, SETTINGS, "Read", &key).await;
     let wallpaper = (&request, APP, "", "file:///picture.png", &none);
     refused(c, called, WALLPAPER, "SetWallpaperURI", &wallpaper).await;
+
+    let lockdown = Proxy::new(c, NAME, PATH, LOCKDOWN).await.unwrap();
+    let error = lockdown
+        .set_property("disable-camera", true)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("AccessDenied"), "{error}");
 
     // Nothing is left out: every method the backend exports was tried
     let xml = fdo::IntrospectableProxy::builder(c)

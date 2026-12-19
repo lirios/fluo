@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="liri">
+  <schema id="io.liri.fluo.lockdown" path="/io/liri/fluo/lockdown/">
+    <key name="disable-printing" type="bool">
+      <default>false</default>
+      <summary>Disable printing</summary>
+      <description>
+        Refuse printing to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-save-to-disk" type="bool">
+      <default>false</default>
+      <summary>Disable saving to disk</summary>
+      <description>
+        Refuse saving files to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-application-handlers" type="bool">
+      <default>false</default>
+      <summary>Disable application handlers</summary>
+      <description>
+        Refuse opening files and URIs in other applications to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-location" type="bool">
+      <default>false</default>
+      <summary>Disable location</summary>
+      <description>
+        Refuse location services to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-camera" type="bool">
+      <default>false</default>
+      <summary>Disable camera</summary>
+      <description>
+        Refuse the camera to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-microphone" type="bool">
+      <default>false</default>
+      <summary>Disable microphone</summary>
+      <description>
+        Refuse the microphone to applications that use the desktop portals.
+      </description>
+    </key>
+    <key name="disable-sound-output" type="bool">
+      <default>false</default>
+      <summary>Disable sound output</summary>
+      <description>
+        Refuse sound output to applications that use the desktop portals.
+      </description>
+    </key>
+  </schema>
+</schemalist>

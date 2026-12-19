@@ -43,7 +43,7 @@ it, a second backend exits with an error.
 
 Only xdg-desktop-portal. Every method of every interface, `Request.Close`
 included, fails with `org.freedesktop.portal.Error.NotAllowed` for anybody
-else. Sandboxed applications never reach the backend anyway: this keeps other
+else, and so does setting a property, with `AccessDenied`. Sandboxed applications never reach the backend anyway: this keeps other
 programs of the user from using it to open dialogs, set the wallpaper or hold
 inhibitors.
 
@@ -96,6 +96,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
 | `Inhibit` | | logind inhibitor locks |
+| `Lockdown` | | Settei |
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
 | `Wallpaper` | | Settei |
@@ -204,6 +205,15 @@ too.
 
 **`CreateMonitor`** and `QueryEndResponse` are not implemented: fluo-session
 has no query-end phase to report.
+
+### Lockdown
+
+The read-write properties, `disable-printing`, `disable-save-to-disk`,
+`disable-application-handlers`, `disable-location`, `disable-camera`,
+`disable-microphone` and `disable-sound-output`, are the keys of the same names
+in `io.liri.fluo.lockdown`. All are off by default. xdg-desktop-portal reads
+them and refuses what they take away, and `PropertiesChanged` follows the
+settings. Only xdg-desktop-portal may set them.
 
 ### Notification
 
@@ -385,7 +395,6 @@ backend in `fluo-portals.conf`.
 | --- | --- |
 | Account, FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
 | Screenshot, ScreenCast, RemoteDesktop, InputCapture, Clipboard, GlobalShortcuts | fluo-compositor has no capture or input protocols for them yet |
-| Lockdown | Fluo has no lockdown settings. Without a backend nothing is locked down, which is the same |
 
 ## Development
 

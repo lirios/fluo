@@ -10,6 +10,7 @@ mod background;
 mod email;
 mod frontend;
 mod inhibit;
+mod lockdown;
 mod notification;
 mod portal;
 mod request;
@@ -83,8 +84,11 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (settings, changes) = settings::Settings::load();
     server.at(PATH, settings).await?;
     server.at(PATH, wallpaper::Wallpaper::load()).await?;
+    let (lockdown, locked) = lockdown::Lockdown::load();
+    server.at(PATH, lockdown).await?;
     tokio::spawn(background::follow(connection.clone(), app_states));
     tokio::spawn(settings::follow(connection.clone(), changes));
+    tokio::spawn(lockdown::follow(connection.clone(), locked));
     tokio::spawn(notification::follow(connection.clone()));
     tokio::spawn(inhibit::release_when_gone(connection.clone(), inhibitors));
 
