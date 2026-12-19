@@ -17,6 +17,7 @@ mod request;
 mod settings;
 mod shell;
 mod toplevels;
+mod usb;
 mod wallpaper;
 
 use std::process::ExitCode;
@@ -70,7 +71,10 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let app_states = toplevels::watch();
     let shell = shell::Shell::new(&connection).await?;
     server.at(PATH, access::Access::new(shell.clone())).await?;
-    server.at(PATH, app_chooser::AppChooser::new(shell)).await?;
+    server
+        .at(PATH, app_chooser::AppChooser::new(shell.clone()))
+        .await?;
+    server.at(PATH, usb::Usb::new(shell)).await?;
     server
         .at(PATH, background::Background::new(app_states.clone()))
         .await?;

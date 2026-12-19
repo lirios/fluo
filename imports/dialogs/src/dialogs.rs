@@ -39,6 +39,10 @@ pub mod qobject {
         /// Ask the user to allow or deny something. `deny_label`,
         /// `grant_label` and `icon` may be empty.
         ///
+        /// With an empty `kind` the texts are `title`, `subtitle` and `body`.
+        /// Otherwise the shell writes them: `usb` asks for the USB devices
+        /// in `choices`.
+        ///
         /// Each of `choices` has an `id`, a `label`, `options` with an `id`
         /// and a `label` each, and the `selected` value. Without options it
         /// is a yes or no choice, selected as `true` or `false`.
@@ -48,6 +52,7 @@ pub mod qobject {
             self: Pin<&mut Dialogs>,
             ticket: u32,
             app_id: QString,
+            kind: QString,
             title: QString,
             subtitle: QString,
             body: QString,
@@ -157,6 +162,7 @@ impl qobject::Dialogs {
         self.access_requested(
             ticket,
             QString::from(&request.app_id),
+            QString::from(&request.kind),
             QString::from(&request.title),
             QString::from(&request.subtitle),
             QString::from(&request.body),

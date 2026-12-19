@@ -12,7 +12,7 @@ but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
 It implements the portals that need no user interface, and the ones whose
-dialogs the shell shows, which so far are `Access` and `AppChooser`.
+dialogs the shell shows, which so far are `Access`, `AppChooser` and `Usb`.
 xdg-desktop-portal takes the others from another backend.
 
 ## Starting
@@ -99,6 +99,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Lockdown` | | Settei |
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
+| `Usb` | 1 | A dialog of the shell's |
 | `Wallpaper` | | Settei |
 
 ### Access
@@ -274,6 +275,14 @@ specially.
 `org.freedesktop.appearance` is not provided, because Fluo has no setting for
 it yet.
 
+### Usb
+
+**`AcquireDevices`** asks which devices an application may use, with a check box
+for each, labelled with the vendor and model that udev knows. All are checked at
+first. The result is the checked ones, with their access options, and
+allowing none of them is response 1. xdg-desktop-portal finds and opens the
+devices.
+
 ### Wallpaper
 
 **`SetWallpaperURI`** writes the URI to `picture-url` in
@@ -301,10 +310,19 @@ xdg-desktop-portal-gnome reaches it over D-Bus.
 
 | Method | Meaning |
 | --- | --- |
-| `AccessDialog(u id, (sssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
+| `AccessDialog(u id, (ssssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
 | `ChooseApplication(u id, (sassss) request) -> (u response, s choice)` | Ask the user to pick an application |
 | `UpdateChoices(u id, as choices)` | Offer other applications in that dialog |
 | `Close(u id)` | Take the dialog of a request down, which ends it |
+
+`AccessDialog` serves more than the Access portal. For the others, the `kind`
+of the request says what is asked, and the shell writes the title and the text,
+so that they are translated:
+
+| `kind` | What the request carries |
+| --- | --- |
+| empty | The title, subtitle and body of the Access portal |
+| `usb` | The devices, as yes or no choices |
 
 The calls that show a dialog return once the user answered. `response` is that
 of the portal specification: 0 allowed, 1 refused or dismissed, 2 ended

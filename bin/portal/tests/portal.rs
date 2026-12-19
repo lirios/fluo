@@ -32,6 +32,7 @@ const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
 const LOCKDOWN: &str = "org.freedesktop.impl.portal.Lockdown";
 const NOTIFICATION: &str = "org.freedesktop.impl.portal.Notification";
 const SETTINGS: &str = "org.freedesktop.impl.portal.Settings";
+const USB: &str = "org.freedesktop.impl.portal.Usb";
 const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
 
 const APP: &str = "org.example.App";
@@ -103,6 +104,7 @@ async fn exports_only_the_interfaces_it_implements() {
         LOCKDOWN,
         NOTIFICATION,
         SETTINGS,
+        USB,
         WALLPAPER,
     ] {
         assert!(xml.contains(&format!("\"{iface}\"")), "{iface} is missing");
@@ -768,6 +770,76 @@ async fn keeps_what_is_locked_down() {
     assert_eq!(*value, Value::from(true));
 }
 
+/// Calls AcquireDevices for a camera that can be written to, and a device
+/// that says nothing about itself
+fn acquire(connection: &Connection, token: &str) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let properties = HashMap::from([
+            ("ID_VENDOR", Value::from("Example_Corp")),
+            ("ID_MODEL", Value::from("cam")),
+            ("ID_MODEL_FROM_DATABASE", Value::from("Camera 3000")),
+        ]);
+        let camera = HashMap::from([("properties", Value::from(properties))]);
+        let writable = HashMap::from([("writable", Value::from(true))]);
+        let devices = vec![
+            ("cam", camera, writable),
+            ("other", HashMap::new(), HashMap::new()),
+        ];
+        let body = (handle, "", APP, devices, Options::new());
+        call(&connection, USB, "AcquireDevices", &body).await
+    })
+}
+
+#[tokio::test]
+async fn asks_which_usb_devices_to_hand_over() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    let pending = acquire(&connection, "some");
+    let (ticket, request) = shown(&events).await;
+    assert_eq!(request.kind, "usb");
+    assert_eq!(request.app_id, APP);
+    let choices: Vec<(&str, &str, &str)> = request
+        .choices
+        .iter()
+        .map(|c| (c.id.as_str(), c.label.as_str(), c.selected.as_str()))
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            ("cam", "Example Corp Camera 3000", "true"),
+            ("other", "other", "true")
+        ]
+    );
+    service.grant(ticket, &["true".into(), "false".into()]);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    let devices: Vec<(String, Options)> =
+        results["devices"].try_clone().unwrap().try_into().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].0, "cam");
+    assert_eq!(*devices[0].1["writable"], Value::from(true));
+
+    // Allowing no device is refusing
+    let pending = acquire(&connection, "nothing");
+    let (ticket, _) = shown(&events).await;
+    service.grant(ticket, &["false".into(), "false".into()]);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 1);
+    assert!(results.is_empty());
+
+    let pending = acquire(&connection, "denied");
+    let (ticket, _) = shown(&events).await;
+    service.deny(ticket);
+    assert_eq!(response(pending).await.0, 1);
+}
+
 #[tokio::test]
 async fn replaces_a_running_backend_only_when_asked() {
     let Some(mut fixture) = Fixture::new() else {
@@ -1042,6 +1114,10 @@ async fn refuses_every_call_from_other_programs() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("AccessDenied"), "{error}");
+
+    let devices: Vec<(&str, &Options, &Options)> = Vec::new();
+    let usb = (&request, "", APP, &devices, &none);
+    refused(c, called, USB, "AcquireDevices", &usb).await;
 
     // Nothing is left out: every method the backend exports was tried
     let xml = fdo::IntrospectableProxy::builder(c)

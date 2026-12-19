@@ -75,11 +75,20 @@ impl Choice {
     }
 }
 
+/// The `kind` of a request for USB devices: its choices are the devices
+pub const USB: &str = "usb";
+
 /// A question with an allow and a deny answer. Every text may come from an
 /// application: it must be shown as plain text.
+///
+/// The portal's Access interface gives the texts. For the other questions
+/// `kind` says which it is, and the shell writes the title and the text itself,
+/// so that they are translated.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AccessRequest {
     pub app_id: String,
+    /// Empty, or [`USB`]
+    pub kind: String,
     pub title: String,
     pub subtitle: String,
     pub body: String,

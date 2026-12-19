@@ -57,7 +57,7 @@ impl Access {
             deny_label: text("deny_label"),
             grant_label: text("grant_label"),
             icon: text("icon"),
-            choices: Vec::new(),
+            ..AccessRequest::default()
         };
         request.choices = choices(options.remove("choices"));
 

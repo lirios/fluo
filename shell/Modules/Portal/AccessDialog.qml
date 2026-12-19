@@ -10,6 +10,7 @@ import Fluid as MD
 import Fluo.Dialogs
 
 // Asks the user to allow or deny what an application wants, for the portal.
+// The texts come with the request, or are written here when it has a kind.
 //
 // Every text of the request may come from an application: it is shown as plain
 // text.
@@ -22,6 +23,11 @@ PortalDialog {
     property var choices: []
     // The value picked for each choice
     property var selection: []
+
+    // The name of an application, or its ID when it is not installed
+    function appName(appId: string): string {
+        return DesktopEntries.byId(appId)?.name ?? appId;
+    }
 
     function answer(granted: bool) {
         if (!granted) {
@@ -63,51 +69,71 @@ PortalDialog {
         visible: text !== ""
     }
 
-    Repeater {
-        model: dialog.choices
+    // Scrolls when there are many
+    Flickable {
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(contentHeight, 336)
+
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        contentHeight: choiceColumn.implicitHeight
+        contentWidth: width
+        implicitWidth: choiceColumn.implicitWidth
+        visible: dialog.choices.length > 0
 
         ColumnLayout {
-            id: choice
+            id: choiceColumn
 
-            required property var modelData
-            required property int index
-
-            readonly property bool yesOrNo: modelData.options.length === 0
-
-            Layout.fillWidth: true
-            spacing: 0
-
-            MD.CheckBox {
-                Layout.fillWidth: true
-
-                text: choice.modelData.label
-                checked: choice.modelData.selected === "true"
-                visible: choice.yesOrNo
-                onToggled: dialog.selection[choice.index] = checked ? "true" : "false"
-            }
-
-            MD.Label {
-                Layout.fillWidth: true
-
-                text: choice.modelData.label
-                textFormat: Text.PlainText
-                typescale: MD.Tokens.typescale.titleSmall
-                visible: !choice.yesOrNo
-            }
+            width: parent.width
+            spacing: MD.Tokens.measurement.space200
 
             Repeater {
-                model: choice.modelData.options
+                model: dialog.choices
 
-                MD.RadioButton {
+                ColumnLayout {
+                    id: choice
+
                     required property var modelData
+                    required property int index
+
+                    readonly property bool yesOrNo: modelData.options.length === 0
 
                     Layout.fillWidth: true
+                    spacing: 0
 
-                    text: modelData.label
-                    checked: modelData.id === choice.modelData.selected
-                    onToggled: {
-                        if (checked)
-                            dialog.selection[choice.index] = modelData.id;
+                    MD.CheckBox {
+                        Layout.fillWidth: true
+
+                        text: choice.modelData.label
+                        checked: choice.modelData.selected === "true"
+                        visible: choice.yesOrNo
+                        onToggled: dialog.selection[choice.index] = checked ? "true" : "false"
+                    }
+
+                    MD.Label {
+                        Layout.fillWidth: true
+
+                        text: choice.modelData.label
+                        textFormat: Text.PlainText
+                        typescale: MD.Tokens.typescale.titleSmall
+                        visible: !choice.yesOrNo
+                    }
+
+                    Repeater {
+                        model: choice.modelData.options
+
+                        MD.RadioButton {
+                            required property var modelData
+
+                            Layout.fillWidth: true
+
+                            text: modelData.label
+                            checked: modelData.id === choice.modelData.selected
+                            onToggled: {
+                                if (checked)
+                                    dialog.selection[choice.index] = modelData.id;
+                            }
+                        }
                     }
                 }
             }
@@ -117,9 +143,17 @@ PortalDialog {
     Connections {
         target: Dialogs
 
-        function onAccessRequested(ticket: int, appId: string, title: string, subtitle: string, body: string, denyLabel: string, grantLabel: string, icon: string, choices: var) {
-            dialog.title = title;
-            dialog.text = subtitle;
+        function onAccessRequested(ticket: int, appId: string, kind: string, title: string, subtitle: string, body: string, denyLabel: string, grantLabel: string, icon: string, choices: var) {
+            const app = appId ? dialog.appName(appId) : qsTr("An application");
+            switch (kind) {
+            case "usb":
+                dialog.title = qsTr("Allow access to USB devices?");
+                dialog.text = qsTr("%1 wants to use these devices.").arg(app);
+                break;
+            default:
+                dialog.title = title;
+                dialog.text = subtitle;
+            }
             dialog.body = body;
             dialog.denyLabel = denyLabel;
             dialog.grantLabel = grantLabel;
