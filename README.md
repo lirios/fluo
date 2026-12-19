@@ -28,6 +28,7 @@ files:
 * [wayland](https://gitlab.freedesktop.org/wayland/wayland)
 * [libxkbcommon](https://github.com/xkbcommon/libxkbcommon)
 * [libxcrypt](https://github.com/besser82/libxcrypt)
+* [libpulse](https://www.freedesktop.org/wiki/Software/PulseAudio/)
 * [pango](https://gitlab.gnome.org/GNOME/pango)
 * [cairo](https://gitlab.freedesktop.org/cairo/cairo), including cairo-gobject
 * [libdrm](https://gitlab.freedesktop.org/mesa/drm)
@@ -40,6 +41,8 @@ The following are required at run time:
 * [Quickshell](https://quickshell.org), with its polkit service
   (`Quickshell.Services.Polkit`)
 * [fluid](https://github.com/lirios/fluid)
+* For sound, [PipeWire](https://pipewire.org) with pipewire-pulse; the Sound
+  settings also work with PulseAudio
 * [settei](https://github.com/lirios/settei), which also provides
   `settei-compile-schemas` to compile the settings schemas at installation
 * [AccountsService](https://gitlab.freedesktop.org/accountsservice/accountsservice),
@@ -107,6 +110,9 @@ For a debug build, run `cargo xtask build --debug`.
 cargo xtask test --debug # QML modules, on a private D-Bus bus
 cargo test               # Rust crates
 ```
+
+The audio tests run a sound server of their own, and are skipped without
+PipeWire, WirePlumber, pipewire-pulse and the PulseAudio utilities.
 
 ### Documentation
 

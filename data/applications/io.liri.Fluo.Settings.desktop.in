@@ -13,7 +13,7 @@ DBusActivatable=true
 StartupNotify=true
 Categories=Settings;Qt;
 Keywords=preferences;configuration;
-Actions=background;dock;locale;display;keyboard;pointer;power;users;about;
+Actions=background;dock;locale;display;sound;keyboard;pointer;power;users;about;
 
 [Desktop Action background]
 Name=Background
@@ -30,6 +30,10 @@ Exec=@BINDIR@/fluo-settings locale
 [Desktop Action display]
 Name=Display
 Exec=@BINDIR@/fluo-settings display
+
+[Desktop Action sound]
+Name=Sound
+Exec=@BINDIR@/fluo-settings sound
 
 [Desktop Action keyboard]
 Name=Keyboard

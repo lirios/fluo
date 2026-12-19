@@ -15,6 +15,10 @@ MD.ListItem {
     property var options: []
     property int value
 
+    // Whether the combo box goes below the label, as it does where the longer
+    // options would not fit beside it
+    property bool stacked: width < 520
+
     signal chosen(int value)
 
     width: parent?.width ?? 0
@@ -23,9 +27,9 @@ MD.ListItem {
     focusPolicy: Qt.NoFocus
     hoverEnabled: false
 
-    // Beside the label, or below it where the longer options would not fit
+    // Beside the label, or below it
     contentItem: GridLayout {
-        columns: row.width < 520 ? 1 : 2
+        columns: row.stacked ? 1 : 2
         columnSpacing: 12
         rowSpacing: 8
 
@@ -46,6 +50,8 @@ MD.ListItem {
             textRole: "text"
             currentIndex: row.options.findIndex(option => option.value === row.value)
             Accessible.name: row.text
+            // The field scrolls to the end of an option that does not fit
+            onDisplayTextChanged: Qt.callLater(() => combo.contentItem.cursorPosition = 0)
             onActivated: index => {
                 row.chosen(row.options[index].value);
                 // Shows the setting, even if it was not stored

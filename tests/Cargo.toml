@@ -22,6 +22,11 @@ path = "accounts.rs"
 harness = false
 
 [[test]]
+name = "audio"
+path = "audio.rs"
+harness = false
+
+[[test]]
 name = "brightness"
 path = "brightness.rs"
 harness = false

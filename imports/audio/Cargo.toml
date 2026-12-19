@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-audio-qml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The QML plugin, named as the Brightness module explains
+[lib]
+name = "Fluo_Services_Audio"
+crate-type = ["cdylib"]
+# Its logic is tested in fluo-audio; a test harness would need all of Qt
+test = false
+doctest = false
+
+[dependencies]
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = "0.10"
+fluo-audio = { path = "../../crates/audio" }
+fluo-qml-plugin = { path = "../../crates/qml-plugin" }
+
+[build-dependencies]
+fluo-qml-plugin = { path = "../../crates/qml-plugin", features = ["build"] }

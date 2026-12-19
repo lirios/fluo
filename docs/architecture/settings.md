@@ -28,6 +28,7 @@ The pages need Fluid's `ListItem` with `first`, `last` and `highlighted`.
 | `dock` | Dock | `io.liri.fluo.shelf` |
 | `locale` | [Region & Language](#region--language) | `io.liri.fluo.locale`, `locale -a` and localed |
 | `display` | Display brightness | `Fluo.Services.Brightness` |
+| `sound` | Output and input devices, volume of applications up to 150%, and sound card profiles | [`Fluo.Services.Audio`](audio.md) |
 | `keyboard` | Layouts and key repeat | `io.liri.fluo.peripherals.keyboard` and XKB's `evdev.lst` |
 | `pointer` | Mouse and touchpad | `io.liri.fluo.peripherals.mouse` and `.touchpad` |
 | `power` | Idling, power button, lid, power profile and batteries | `io.liri.fluo.power`, `Fluo.Services.Computer`, `Fluo.Services.Brightness` |
@@ -145,4 +146,4 @@ directories of `QML_IMPORT_PATH`.
   be changed yet.
 - The language and formats do not change applications that are already running.
 - Without a GPU, account pictures show square.
-- There is nothing for networks, Bluetooth or sound.
+- There is nothing for networks or Bluetooth.

@@ -84,6 +84,7 @@ StatusPopup {
 
         AudioPage {
             onBack: popup.page = ""
+            onCloseRequested: popup.visible = false
         }
     }
 

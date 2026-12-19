@@ -44,6 +44,14 @@ QtObject {
             source: Qt.resolvedUrl("Modules/Display/DisplayModule.qml")
         },
         {
+            moduleId: "sound",
+            group: 1,
+            title: qsTr("Sound"),
+            summary: qsTr("Volume and devices"),
+            symbol: MD.Symbols.volumeUp,
+            source: Qt.resolvedUrl("Modules/Sound/SoundModule.qml")
+        },
+        {
             moduleId: "keyboard",
             group: 1,
             title: qsTr("Keyboard"),

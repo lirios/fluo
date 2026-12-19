@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "fluo-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fluo-xdg = { path = "../xdg" }
+# PulseAudio's client library, which pipewire-pulse serves too
+libpulse-binding = "2.30"
+
+[dev-dependencies]
+tempfile = "3"
