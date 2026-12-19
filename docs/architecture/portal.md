@@ -491,6 +491,7 @@ mocks of:
 - the notification server
 - the launcher
 - logind
+- AccountsService
 - an application
 
 The dialogs are asked of the real service of `fluo-dialogs`, in the test's
