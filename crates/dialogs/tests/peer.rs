@@ -71,6 +71,8 @@ fn camera() -> AccessRequest {
     AccessRequest {
         app_id: "org.example.App".into(),
         kind: String::new(),
+        subject: String::new(),
+        image: String::new(),
         title: "Use the camera?".into(),
         subtitle: "<b>App</b> wants to use the camera".into(),
         body: "You can change this later.".into(),

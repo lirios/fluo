@@ -21,10 +21,10 @@ const MEMBERS: &str = r#"
     readonly property Connections connections: Connections {
         target: root.dialogs
 
-        function onAccessRequested(number, appId, kind, title, subtitle, body,
-                                   denyLabel, grantLabel, icon, choices) {
-            root.asked = JSON.stringify([appId, kind, title, subtitle, body, denyLabel,
-                                         grantLabel, icon, choices]);
+        function onAccessRequested(number, appId, kind, subject, image, title,
+                                   subtitle, body, denyLabel, grantLabel, icon, choices) {
+            root.asked = JSON.stringify([appId, kind, subject, image, title, subtitle,
+                                         body, denyLabel, grantLabel, icon, choices]);
             root.ticket = number;
         }
         function onAppChooserRequested(number, appId, choices, lastChoice, uri, filename) {
@@ -82,7 +82,9 @@ fn main() {
         runtime.spawn(async move {
             let request = AccessRequest {
                 app_id: "org.example.App".into(),
-                kind: "usb".into(),
+                kind: "account".into(),
+                subject: "Ann".into(),
+                image: "file:///ann.png".into(),
                 title: "Use the camera?".into(),
                 subtitle: "Subtitle".into(),
                 body: "Body".into(),
@@ -112,7 +114,7 @@ fn main() {
     assert_eq!(
         qml.eval("asked"),
         concat!(
-            r#"["org.example.App","usb","Use the camera?","Subtitle","Body","No","Yes","#,
+            r#"["org.example.App","account","Ann","file:///ann.png","Use the camera?","Subtitle","Body","No","Yes","#,
             r#""camera-web-symbolic",["#,
             r#"{"id":"camera","label":"Camera","options":[{"id":"front","label":"Front"},"#,
             r#"{"id":"back","label":"Back"}],"selected":"back"},"#,

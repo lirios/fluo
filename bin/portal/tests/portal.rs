@@ -21,10 +21,11 @@ use zbus::{
     Connection, Proxy, fdo, interface,
     message::Message,
     object_server::SignalEmitter,
-    zvariant::{Fd, ObjectPath, OwnedValue, Structure, Value},
+    zvariant::{Fd, ObjectPath, OwnedObjectPath, OwnedValue, Structure, Value},
 };
 
 const ACCESS: &str = "org.freedesktop.impl.portal.Access";
+const ACCOUNT: &str = "org.freedesktop.impl.portal.Account";
 const APP_CHOOSER: &str = "org.freedesktop.impl.portal.AppChooser";
 const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
 const EMAIL: &str = "org.freedesktop.impl.portal.Email";
@@ -97,6 +98,7 @@ async fn exports_only_the_interfaces_it_implements() {
         .unwrap();
     for iface in [
         ACCESS,
+        ACCOUNT,
         APP_CHOOSER,
         BACKGROUND,
         EMAIL,
@@ -109,7 +111,7 @@ async fn exports_only_the_interfaces_it_implements() {
     ] {
         assert!(xml.contains(&format!("\"{iface}\"")), "{iface} is missing");
     }
-    for iface in ["FileChooser", "Print", "Account", "Screenshot"] {
+    for iface in ["FileChooser", "Print", "Screenshot"] {
         assert!(!xml.contains(iface), "{iface} is exported");
     }
 
@@ -840,6 +842,117 @@ async fn asks_which_usb_devices_to_hand_over() {
     assert_eq!(response(pending).await.0, 1);
 }
 
+/// AccountsService, with one account
+struct Accounts;
+
+#[interface(name = "org.freedesktop.Accounts")]
+impl Accounts {
+    fn find_user_by_id(&self, _id: i64) -> OwnedObjectPath {
+        ObjectPath::from_static_str_unchecked("/org/freedesktop/Accounts/User1").into()
+    }
+}
+
+struct User {
+    picture: String,
+}
+
+#[interface(name = "org.freedesktop.Accounts.User")]
+impl User {
+    #[zbus(property)]
+    fn user_name(&self) -> String {
+        "ann".into()
+    }
+
+    #[zbus(property)]
+    fn real_name(&self) -> String {
+        "Ann Lee".into()
+    }
+
+    #[zbus(property)]
+    fn icon_file(&self) -> String {
+        self.picture.clone()
+    }
+}
+
+/// Calls GetUserInformation, which answers once the user did
+fn information(connection: &Connection, token: &str) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let options = HashMap::from([("reason", Value::from("To sign your recipes."))]);
+        let body = (handle, APP, "", options);
+        call(&connection, ACCOUNT, "GetUserInformation", &body).await
+    })
+}
+
+#[tokio::test]
+async fn shares_the_user_details_when_allowed() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let picture = fixture.path("ann lee.png");
+    fs::write(&picture, b"png").unwrap();
+    let accounts = serve(
+        &fixture,
+        "org.freedesktop.Accounts",
+        "/org/freedesktop/Accounts",
+        Accounts,
+    )
+    .await;
+    let user = User {
+        picture: picture.to_str().unwrap().to_owned(),
+    };
+    accounts
+        .object_server()
+        .at("/org/freedesktop/Accounts/User1", user)
+        .await
+        .unwrap();
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+    let uri = format!("file://{}", picture.to_str().unwrap().replace(' ', "%20"));
+
+    let pending = information(&connection, "shared");
+    let (ticket, request) = shown(&events).await;
+    assert_eq!(request.kind, "account");
+    assert_eq!(request.app_id, APP);
+    assert_eq!(request.subject, "Ann Lee");
+    assert_eq!(request.image, uri);
+    assert_eq!(request.body, "To sign your recipes.");
+    service.grant(ticket, &[]);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    assert_eq!(*results["id"], Value::from("ann"));
+    assert_eq!(*results["name"], Value::from("Ann Lee"));
+    assert_eq!(*results["image"], Value::from(uri.as_str()));
+
+    let pending = information(&connection, "kept");
+    let (ticket, _) = shown(&events).await;
+    service.deny(ticket);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 1);
+    assert!(results.is_empty());
+}
+
+#[tokio::test]
+async fn takes_the_user_from_the_password_database_without_accountsservice() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    let pending = information(&connection, "fallback");
+    let (ticket, request) = shown(&events).await;
+    assert!(!request.subject.is_empty());
+    assert_eq!(request.image, "");
+    service.grant(ticket, &[]);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    assert_eq!(*results["name"], Value::from(request.subject.as_str()));
+}
+
 #[tokio::test]
 async fn replaces_a_running_backend_only_when_asked() {
     let Some(mut fixture) = Fixture::new() else {
@@ -1118,6 +1231,9 @@ async fn refuses_every_call_from_other_programs() {
     let devices: Vec<(&str, &Options, &Options)> = Vec::new();
     let usb = (&request, "", APP, &devices, &none);
     refused(c, called, USB, "AcquireDevices", &usb).await;
+
+    let account = (&request, APP, "", &none);
+    refused(c, called, ACCOUNT, "GetUserInformation", &account).await;
 
     // Nothing is left out: every method the backend exports was tried
     let xml = fdo::IntrospectableProxy::builder(c)

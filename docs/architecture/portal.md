@@ -12,7 +12,7 @@ but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
 It implements the portals that need no user interface, and the ones whose
-dialogs the shell shows, which so far are `Access`, `AppChooser` and `Usb`.
+dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser` and `Usb`.
 xdg-desktop-portal takes the others from another backend.
 
 ## Starting
@@ -92,6 +92,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | Interface | Version | Backed by |
 | --- | --- | --- |
 | `Access` | | A dialog of the shell's |
+| `Account` | | AccountsService and a dialog of the shell's |
 | `AppChooser` | | A dialog of the shell's |
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
@@ -121,6 +122,16 @@ handle while the dialog is up.
 
 **The dialog** is one of the [portal's dialogs](#the-dialogs). Deny has the
 focus, and Allow is the answer that waits half a second.
+
+### Account
+
+**`GetUserInformation`** shows the user's name and picture, and the
+application's `reason`, and asks whether to share them. When they are, the
+results are `id`, the user name, `name`, the real name, and `image`, the URI of
+the picture.
+
+They come from AccountsService, through `fluo-accounts`. Without it, the name
+is that of the password database, as `getent` reads it, and `image` is empty.
 
 ### AppChooser
 
@@ -310,7 +321,7 @@ xdg-desktop-portal-gnome reaches it over D-Bus.
 
 | Method | Meaning |
 | --- | --- |
-| `AccessDialog(u id, (ssssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
+| `AccessDialog(u id, (ssssssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
 | `ChooseApplication(u id, (sassss) request) -> (u response, s choice)` | Ask the user to pick an application |
 | `UpdateChoices(u id, as choices)` | Offer other applications in that dialog |
 | `Close(u id)` | Take the dialog of a request down, which ends it |
@@ -322,6 +333,7 @@ so that they are translated:
 | `kind` | What the request carries |
 | --- | --- |
 | empty | The title, subtitle and body of the Access portal |
+| `account` | The user's name as `subject`, their picture as `image`, and the reason as `body` |
 | `usb` | The devices, as yes or no choices |
 
 The calls that show a dialog return once the user answered. `response` is that
@@ -411,7 +423,7 @@ backend in `fluo-portals.conf`.
 
 | Interfaces | Why |
 | --- | --- |
-| Account, FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
+| FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
 | Screenshot, ScreenCast, RemoteDesktop, InputCapture, Clipboard, GlobalShortcuts | fluo-compositor has no capture or input protocols for them yet |
 
 ## Development

@@ -40,8 +40,9 @@ pub mod qobject {
         /// `grant_label` and `icon` may be empty.
         ///
         /// With an empty `kind` the texts are `title`, `subtitle` and `body`.
-        /// Otherwise the shell writes them: `usb` asks for the USB devices
-        /// in `choices`.
+        /// Otherwise the shell writes them: `account` asks to share the
+        /// user's name, `subject`, and picture, `image`, for the reason in
+        /// `body`; `usb` asks for the USB devices in `choices`.
         ///
         /// Each of `choices` has an `id`, a `label`, `options` with an `id`
         /// and a `label` each, and the `selected` value. Without options it
@@ -53,6 +54,8 @@ pub mod qobject {
             ticket: u32,
             app_id: QString,
             kind: QString,
+            subject: QString,
+            image: QString,
             title: QString,
             subtitle: QString,
             body: QString,
@@ -163,6 +166,8 @@ impl qobject::Dialogs {
             ticket,
             QString::from(&request.app_id),
             QString::from(&request.kind),
+            QString::from(&request.subject),
+            QString::from(&request.image),
             QString::from(&request.title),
             QString::from(&request.subtitle),
             QString::from(&request.body),

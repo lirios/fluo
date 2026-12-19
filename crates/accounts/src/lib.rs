@@ -14,7 +14,9 @@ mod hash;
 mod props;
 mod proxies;
 mod service;
+mod user;
 
 pub use hash::hash_password;
 pub use props::{ExpirationPolicy, LoginEntry, UserProps};
 pub use service::{Event, Failure, Found, Request, Service, UserCall};
+pub use user::find_user;

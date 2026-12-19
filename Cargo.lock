@@ -3655,10 +3655,12 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "clap",
+ "fluo-accounts",
  "fluo-dialogs",
  "fluo-logind",
  "fluo-xdg",
  "futures-util",
+ "rustix 1.1.6",
  "serde",
  "settei",
  "tempfile",

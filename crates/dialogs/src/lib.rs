@@ -75,6 +75,9 @@ impl Choice {
     }
 }
 
+/// The `kind` of a request for the user's details: its subject is their name,
+/// its image their picture, and its body why the application wants them
+pub const ACCOUNT: &str = "account";
 /// The `kind` of a request for USB devices: its choices are the devices
 pub const USB: &str = "usb";
 
@@ -87,8 +90,12 @@ pub const USB: &str = "usb";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AccessRequest {
     pub app_id: String,
-    /// Empty, or [`USB`]
+    /// Empty, or one of [`ACCOUNT`] and [`USB`]
     pub kind: String,
+    /// What a question with a kind is about, or empty
+    pub subject: String,
+    /// The `file:` URI of a picture to show, or empty
+    pub image: String,
     pub title: String,
     pub subtitle: String,
     pub body: String,

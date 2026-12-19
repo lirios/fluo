@@ -5,6 +5,7 @@
 //! See docs/architecture/portal.md.
 
 mod access;
+mod account;
 mod app_chooser;
 mod background;
 mod email;
@@ -74,7 +75,8 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     server
         .at(PATH, app_chooser::AppChooser::new(shell.clone()))
         .await?;
-    server.at(PATH, usb::Usb::new(shell)).await?;
+    server.at(PATH, usb::Usb::new(shell.clone())).await?;
+    server.at(PATH, account::Account::new(shell)).await?;
     server
         .at(PATH, background::Background::new(app_states.clone()))
         .await?;

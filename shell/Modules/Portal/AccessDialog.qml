@@ -17,6 +17,9 @@ import Fluo.Dialogs
 PortalDialog {
     id: dialog
 
+    property string kind
+    property string subject
+    property url image
     property string body
     property string denyLabel
     property string grantLabel
@@ -57,6 +60,33 @@ PortalDialog {
             onClicked: dialog.answer(true)
         }
     ]
+
+    Image {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.preferredWidth: dialog.kind === "account" ? 96 : 360
+        Layout.preferredHeight: dialog.kind === "account" ? 96 : 220
+
+        asynchronous: true
+        // The same file may hold another picture the next time
+        cache: false
+        fillMode: Image.PreserveAspectFit
+        source: dialog.image
+        sourceSize.width: 720
+        sourceSize.height: 440
+        visible: dialog.image.toString() !== ""
+    }
+
+    MD.Label {
+        Layout.fillWidth: true
+
+        text: dialog.subject
+        textFormat: Text.PlainText
+        typescale: MD.Tokens.typescale.titleMedium
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: MD.Label.Wrap
+        maximumLineCount: 2
+        visible: text !== ""
+    }
 
     MD.Label {
         Layout.fillWidth: true
@@ -143,9 +173,16 @@ PortalDialog {
     Connections {
         target: Dialogs
 
-        function onAccessRequested(ticket: int, appId: string, kind: string, title: string, subtitle: string, body: string, denyLabel: string, grantLabel: string, icon: string, choices: var) {
+        function onAccessRequested(ticket: int, appId: string, kind: string, subject: string, image: string, title: string, subtitle: string, body: string, denyLabel: string, grantLabel: string, icon: string, choices: var) {
             const app = appId ? dialog.appName(appId) : qsTr("An application");
+            dialog.kind = kind;
+            dialog.subject = subject;
+            dialog.image = image;
             switch (kind) {
+            case "account":
+                dialog.title = qsTr("Share your details?");
+                dialog.text = qsTr("%1 wants to know your name and picture.").arg(app);
+                break;
             case "usb":
                 dialog.title = qsTr("Allow access to USB devices?");
                 dialog.text = qsTr("%1 wants to use these devices.").arg(app);
