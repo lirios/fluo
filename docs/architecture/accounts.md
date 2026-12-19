@@ -12,9 +12,24 @@ system and changes them. It replaces the C++ module of the same name, and is
 the fourth QML import written in Rust, built like [Brightness](brightness.md).
 
 ```qml
+import QtQuick
 import Fluo.Services.AccountsService
 
-Text { text: Accounts.currentUser?.displayName ?? "" }
+Column {
+    Text {
+        text: Accounts.currentUser?.displayName ?? ""
+    }
+
+    Repeater {
+        model: Accounts.users
+
+        Text {
+            required property UserAccount user
+
+            text: user.userName
+        }
+    }
+}
 ```
 
 ## What it exposes
@@ -43,6 +58,8 @@ A missing daemon is not an error: `available` is `false`.
 minDaysBetweenChanges, ...}`. They were value types of the C++ module, and
 they are read the same way from QML. A time that is not set is an invalid
 date.
+Expiration settings and the languages used on the system are read on demand,
+with `UserAccount.loadExpirationPolicy()` and `Accounts.loadUsersLanguages()`.
 
 ## Where the logic lives
 

@@ -195,7 +195,7 @@ cargo run -p fluo-session -- --greeter
 
 Logging in quits the greeter, the compositor and the session manager, and prints the session
 command and environment the mock was asked to start. The environment is the one that
-[the README](../../README.md#run-from-a-terminal) sets up.
+[running from a terminal](../development.md#run-from-a-terminal) sets up.
 
 ## Current limits
 

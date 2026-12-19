@@ -7,12 +7,34 @@ SPDX-License-Identifier: CC0-1.0
 
 `fluo-compositor` (`bin/compositor/`) runs in two backends, described in
 [the tty backend](tty-backend.md). This document describes what does not
-depend on the backend: how the keyboard, mice and touchpads behave, what the
+depend on the backend: how windows are decorated, how the shell runs, how the
+keyboard, mice and touchpads behave, what the
 power keys and the lid switch do, and the settings that say so. The keyboard
 shortcuts are in [keybindings](keybindings.md). The tty backend document
 describes how it holds the keys and the lid, and how it turns the built-in
 screen off. With `--greeter` it runs the login screen for greetd instead of the
 shell: see [the greeter](greeter.md).
+
+## Windows and decorations
+
+Fluo asks clients that support `xdg-decoration` to leave decorations to the
+compositor, and draws a Material Design 3 titlebar for them. Clients that ask
+for their own decorations, or do not support the protocol, draw their own.
+The `Window` type in `bin/compositor/src/window/` hides the difference from
+the rest of the compositor; `surface.rs` there holds everything that depends on
+the client's protocol.
+
+Windows are moved and resized with Super and a left or right drag, and a double
+click on a titlebar maximizes or restores. The keyboard shortcuts are in
+[keybindings](keybindings.md#default-shortcuts).
+
+## The shell process
+
+The compositor starts Quickshell, from `./shell` or `$FLUO_SHELL_PATH`, over a
+private Wayland socketpair, and will grant shell-only Wayland interfaces to
+that connection. Applications use the regular Wayland listener. If Quickshell
+exits, Fluo restarts it with a growing delay, and gives up after 5 restarts
+within a minute. [The shell link](shell-link.md) is how the two talk.
 
 ## Input devices
 

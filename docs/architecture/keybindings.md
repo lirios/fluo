@@ -10,6 +10,27 @@ and a key press must not depend on it being there to be understood. The
 compositor acts on window shortcuts by itself, and tells the shell the name of
 the others, through [the shell link](shell-link.md).
 
+## Default shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Alt+Tab or Super+Tab (with Shift to go back) | Switch windows |
+| Alt+F4 or Super+Q | Close |
+| Super+Up | Maximize |
+| Super+M or Alt+F10 | Maximize or restore |
+| Super+Down or Alt+F5 | Leave fullscreen, restore, or minimize |
+| Super+Left, Super+Right | Tile to half the screen |
+| Super+F | Fullscreen |
+| Super+H | Minimize |
+| Super+Space or Launchpad | Main menu |
+| Super+L | Lock the screen |
+| Ctrl+Alt+Delete | Power off, after asking |
+| Volume and media keys | Volume and media players |
+| Ctrl+Alt+Backspace | End the session at once |
+
+All but Ctrl+Alt+Backspace can be changed in the settings. When Fluo runs
+nested, the host desktop may keep some of these shortcuts for itself.
+
 ## Settings
 
 The schema is `io.liri.fluo.keybindings`
