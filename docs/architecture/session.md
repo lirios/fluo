@@ -91,7 +91,9 @@ A shutdown starts on any of these:
 - logind's `PrepareForShutdown(true)`
 - `fluo-session.target` stopping from outside
 
-The session then takes things down in reverse order:
+Unless the compositor has exited, or systemd is already stopping the target,
+the session first [asks its clients](#query-end). It then takes things down in
+reverse order:
 
 1. **Applications**, first, so they can still save while the compositor runs.
    - With systemd: start `fluo-session-shutdown.target` with
@@ -110,6 +112,25 @@ The session then takes things down in reverse order:
 The exit status is 0 for a logout, a signal or a system shutdown. If the
 compositor exited on its own, the session exits with the compositor's
 status, or 128 plus the signal that killed it.
+
+### Query end
+
+Programs that want to save, or hear that the session is over, call
+`RegisterClient()` on [`io.liri.Fluo.SessionManager`](#iolirifluosessionmanager).
+The session then:
+
+1. emits `SessionStateChanged(2)`, query end
+2. waits until every client has called `QueryEndResponse()` or left the bus,
+   for at most 2 seconds. Another signal, or the compositor exiting, ends the
+   wait too.
+3. emits `SessionStateChanged(3)`, ending, and takes the session down without
+   waiting any longer
+
+A client cannot call the logout off. The session also emits state 3 when it
+ends without a query end.
+
+The [portal backend](portal.md#inhibit) is such a client, for applications that
+monitor the session.
 
 ## Environment
 
@@ -225,6 +246,9 @@ The object is at `/io/liri/Fluo/SessionManager`.
 | Member | Description |
 | --- | --- |
 | `Logout()` | Ends the session. The reply comes before the session goes away. |
+| `RegisterClient()` | Has the caller asked in the [query end](#query-end), until it leaves the bus |
+| `QueryEndResponse()` | The caller's answer to it |
+| `SessionStateChanged(u)` | Signal: 2, query end, or 3, ending |
 
 Owning the name also keeps a second session off the bus, and tells clients
 that a session runs.

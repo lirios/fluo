@@ -91,6 +91,7 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let inhibit = inhibit::Inhibit::default();
     let inhibitors = inhibit.requests();
     let monitors = inhibit.monitors();
+    let status = inhibit.status();
     server.at(PATH, inhibit).await?;
     let files = Arc::new(files::Files::new());
     let notification = notification::Notification::new(&connection, files.clone()).await?;
@@ -113,6 +114,7 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
         connection.clone(),
         inhibitors,
         monitors,
+        status,
     ));
 
     let dbus = DBusProxy::new(&connection).await?;

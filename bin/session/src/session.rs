@@ -33,7 +33,7 @@ use crate::{
     launcher::{self, Launcher},
     locale::Locale,
     logind::Logind,
-    manager::{self, Manager},
+    manager::{self, Clients, Manager},
     process::Kind,
     screensaver,
     systemd::{self, Systemd},
@@ -42,6 +42,9 @@ use crate::{
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const JOB_TIMEOUT: Duration = Duration::from_secs(10);
+// Applications have a second to answer the portal, which then answers the
+// session. logind delays a shutdown for 5 seconds by default.
+const QUERY_END_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Options {
     pub(crate) no_systemd: bool,
@@ -107,6 +110,8 @@ impl State {
 enum Outcome {
     /// Logout, a signal or the system shutting down
     Stop,
+    /// systemd is taking the graphical session down already
+    TargetStopped,
     Compositor(io::Result<ExitStatus>),
     Failed(String),
 }
@@ -145,7 +150,8 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
         Ok(signals) => signals,
         Err(error) => return fail(format!("could not watch signals: {error}")),
     };
-    let bus = match connect(&state, events_tx.clone()).await {
+    let clients = Arc::new(Clients::default());
+    let bus = match connect(&state, events_tx.clone(), clients.clone()).await {
         Ok(bus) => bus,
         Err(error) => return fail(error),
     };
@@ -243,7 +249,10 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
                     match event {
                         Event::Logout => println!("Logging out"),
                         Event::SystemShutdown => println!("The system is shutting down"),
-                        Event::TargetStopped => println!("{} stopped", systemd::SESSION_TARGET),
+                        Event::TargetStopped => {
+                            println!("{} stopped", systemd::SESSION_TARGET);
+                            break Outcome::TargetStopped;
+                        }
                     }
                     break Outcome::Stop;
                 }
@@ -260,6 +269,10 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     }
 
     let outcome = outcome.unwrap_or(Outcome::Stop);
+    if matches!(outcome, Outcome::Stop) {
+        query_end(&bus, &clients, &mut signals, &mut compositor).await;
+    }
+    manager::announce(&bus, manager::ENDING).await;
     println!("Closing the session");
     stop_applications(&state).await;
     compositor.terminate(STOP_TIMEOUT).await;
@@ -267,7 +280,7 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     println!("Bye");
 
     match outcome {
-        Outcome::Stop => ExitCode::SUCCESS,
+        Outcome::Stop | Outcome::TargetStopped => ExitCode::SUCCESS,
         Outcome::Compositor(Ok(status)) => {
             eprintln!("The compositor exited: {status}");
             exit_code(status)
@@ -290,16 +303,43 @@ fn release(logind: &mut Option<Logind>) {
     }
 }
 
+/// Tells the clients the session is about to end, and gives them a moment to
+/// save before it does. Another signal, or the compositor exiting, cuts it short.
+async fn query_end(
+    bus: &Connection,
+    clients: &Clients,
+    signals: &mut Signals,
+    compositor: &mut compositor::Compositor,
+) {
+    clients.ask();
+    manager::announce(bus, manager::QUERY_END).await;
+    tokio::select! {
+        _ = clients.answered() => {}
+        _ = tokio::time::sleep(QUERY_END_TIMEOUT) => {
+            eprintln!("Not waiting longer for the clients to answer");
+        }
+        _ = signals.recv() => {}
+        _ = compositor.wait() => {}
+    }
+}
+
 /// The session bus, with the session's names and the interfaces behind them
 async fn connect(
     state: &Arc<State>,
     events: mpsc::UnboundedSender<Event>,
+    clients: Arc<Clients>,
 ) -> Result<Connection, String> {
     let bus = async {
         let bus = connection::Builder::session()?
             // Method calls run in this runtime, where they can start processes
             .internal_executor(false)
-            .serve_at(manager::PATH, Manager { events })?
+            .serve_at(
+                manager::PATH,
+                Manager {
+                    events,
+                    clients: clients.clone(),
+                },
+            )?
             .serve_at(
                 launcher::PATH,
                 Launcher {
@@ -314,6 +354,7 @@ async fn connect(
                 executor.executor().tick().await;
             }
         });
+        tokio::spawn(manager::forget_when_gone(bus.clone(), clients));
         Ok::<_, zbus::Error>(bus)
     };
     let bus = bus

@@ -3,19 +3,19 @@
 
 //! `org.freedesktop.impl.portal.Inhibit`: keeps the system awake for an
 //! application, with logind inhibitor locks, and tells it when the screen is
-//! locked.
+//! locked or the session is about to end.
 //!
 //! Each call exports an `org.freedesktop.impl.portal.Request` at its handle,
 //! and the lock lasts until `Close` is called on it, or until the caller,
 //! xdg-desktop-portal, leaves the bus.
 //!
-//! Fluo cannot hold back logging out or switching users yet, so those flags
-//! are ignored. A monitor (`CreateMonitor`) never hears that the session is
-//! about to end, as fluo-session has no query-end phase: `QueryEndResponse`
-//! has nothing to answer.
+//! Before it ends, fluo-session asks the backend, which asks the monitors
+//! (`CreateMonitor`) and answers once each of them has, with
+//! `QueryEndResponse`. Fluo cannot hold back logging out or switching users
+//! yet, so those flags are ignored.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -23,14 +23,14 @@ use std::{
 use fluo_logind::{
     AUTO_SESSION, Inhibitor, Login, ManagerProxy, Mode, SessionProxy, What, inhibit, system_manager,
 };
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream};
 use tokio::sync::OnceCell;
 use zbus::{
     Connection, ObjectServer, fdo, interface,
     message::Header,
-    names::{BusName, OwnedUniqueName},
+    names::{BusName, OwnedUniqueName, UniqueName},
     object_server::{ResponseDispatchNotifier, SignalEmitter},
-    proxy::CacheProperties,
+    proxy::{CacheProperties, OwnerChangedStream},
     zvariant::{ObjectPath, OwnedObjectPath, Value},
 };
 
@@ -43,8 +43,65 @@ use crate::{
 const SUSPEND: u32 = 4;
 const IDLE: u32 = 8;
 
-/// `session-state` of `StateChanged`: the session goes on
+// `session-state` of `StateChanged`, also the states of fluo-session
 const RUNNING: u32 = 1;
+const QUERY_END: u32 = 2;
+
+#[zbus::proxy(
+    interface = "io.liri.Fluo.SessionManager",
+    default_service = "io.liri.Fluo.SessionManager",
+    default_path = "/io/liri/Fluo/SessionManager",
+    gen_blocking = false
+)]
+trait SessionManager {
+    fn register_client(&self) -> zbus::Result<()>;
+
+    fn query_end_response(&self) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    fn session_state_changed(&self, state: u32) -> zbus::Result<()>;
+}
+
+/// What the monitors are told, and what they owe an answer to
+pub(crate) struct Status {
+    locked: bool,
+    session_state: u32,
+    /// The monitors fluo-session waits for, while it asks
+    waiting: Option<HashSet<OwnedObjectPath>>,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            locked: false,
+            session_state: RUNNING,
+            waiting: None,
+        }
+    }
+}
+
+impl Status {
+    /// True when `monitor` was the last one waited for, or when there is none
+    fn answered(&mut self, monitor: Option<&OwnedObjectPath>) -> bool {
+        let Some(waiting) = &mut self.waiting else {
+            return false;
+        };
+        if let Some(monitor) = monitor {
+            waiting.remove(monitor);
+        }
+        let done = waiting.is_empty();
+        if done {
+            self.waiting = None;
+        }
+        done
+    }
+}
+
+pub(crate) type SharedStatus = Arc<Mutex<Status>>;
+
+fn status(status: &SharedStatus) -> MutexGuard<'_, Status> {
+    status.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 /// The open requests, or the monitors, and who asked for them
 pub(crate) type Requests = Arc<Mutex<HashMap<OwnedObjectPath, OwnedUniqueName>>>;
@@ -58,9 +115,12 @@ pub(crate) struct Inhibit {
     logind: OnceCell<ManagerProxy<'static>>,
     requests: Requests,
     monitors: Requests,
+    status: SharedStatus,
     /// The login session, followed once there is a monitor. None when logind
     /// does not say which it is.
     session: OnceCell<Option<SessionProxy<'static>>>,
+    /// Set once fluo-session is followed, when there is a monitor
+    manager: OnceCell<()>,
 }
 
 impl Inhibit {
@@ -74,6 +134,41 @@ impl Inhibit {
         self.monitors.clone()
     }
 
+    /// What the monitors are told, for [`release_when_gone`]
+    pub(crate) fn status(&self) -> SharedStatus {
+        self.status.clone()
+    }
+
+    /// Registers with fluo-session, and starts the task that tells the monitors
+    /// what it is up to
+    async fn follow_manager(&self, connection: &Connection) {
+        let follow = || async {
+            let manager = SessionManagerProxy::builder(connection)
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await?;
+            let states = manager.receive_session_state_changed().await?;
+            let owners = manager.inner().receive_owner_changed().await?;
+            register(&manager).await;
+            let follow = follow_session(
+                connection.clone(),
+                manager,
+                states,
+                owners,
+                self.monitors.clone(),
+                self.status.clone(),
+            );
+            connection
+                .executor()
+                .spawn(follow, "follow the session")
+                .detach();
+            Ok::<_, zbus::Error>(())
+        };
+        if let Err(error) = self.manager.get_or_try_init(follow).await {
+            eprintln!("Cannot tell monitors when the session ends: {error}");
+        }
+    }
+
     /// The login session, and the task that tells the monitors when its screen
     /// is locked or unlocked
     async fn session(&self, connection: &Connection) -> Option<&SessionProxy<'static>> {
@@ -85,8 +180,14 @@ impl Inhibit {
                     return None;
                 }
             };
+            status(&self.status).locked = session.locked_hint().await.unwrap_or(false);
             // Methods run on zbus's executor, not on Tokio's
-            let follow = follow_lock(connection.clone(), session.clone(), self.monitors.clone());
+            let follow = follow_lock(
+                connection.clone(),
+                session.clone(),
+                self.monitors.clone(),
+                self.status.clone(),
+            );
             connection
                 .executor()
                 .spawn(follow, "follow the lock")
@@ -167,13 +268,12 @@ impl Inhibit {
             .ok_or_else(|| Error::Failed("the caller has no name".into()))?
             .to_owned()
             .into();
-        let locked = match self.session(connection).await {
-            Some(session) => session.locked_hint().await.unwrap_or(false),
-            None => false,
-        };
+        self.session(connection).await;
+        self.follow_manager(connection).await;
         let path = OwnedObjectPath::from(session_handle.to_owned());
         let monitor = Monitor {
             monitors: self.monitors.clone(),
+            status: self.status.clone(),
         };
         if !server.at(&path, monitor).await? {
             return Err(Error::Failed(format!("{path} is in use")));
@@ -184,9 +284,10 @@ impl Inhibit {
         // first state goes after it
         let (reply, sent) = ResponseDispatchNotifier::new(SUCCESS);
         let announced = connection.clone();
+        let current = self.status.clone();
         let first = async move {
             sent.await;
-            announce(&announced, &path, locked).await;
+            announce(&announced, &path, &current).await;
         };
         connection
             .executor()
@@ -195,14 +296,17 @@ impl Inhibit {
         Ok(reply)
     }
 
-    /// Nothing to do: no monitor is asked whether the session may end
+    /// The monitor at `session_handle` is ready for the session to end
     async fn query_end_response(
         &self,
         #[zbus(connection)] connection: &Connection,
         #[zbus(header)] header: Header<'_>,
-        _session_handle: ObjectPath<'_>,
+        session_handle: ObjectPath<'_>,
     ) -> Result<(), Error> {
-        frontend::check(connection, &header).await
+        frontend::check(connection, &header).await?;
+        let path = OwnedObjectPath::from(session_handle.to_owned());
+        answered(connection, &self.status, &path).await;
+        Ok(())
     }
 
     #[zbus(signal)]
@@ -234,10 +338,14 @@ async fn find_session() -> zbus::Result<SessionProxy<'static>> {
 }
 
 /// Tells the monitor at `path` what the session is up to
-async fn announce(connection: &Connection, path: &ObjectPath<'_>, locked: bool) {
+async fn announce(connection: &Connection, path: &ObjectPath<'_>, current: &SharedStatus) {
+    let (locked, session_state) = {
+        let current = status(current);
+        (current.locked, current.session_state)
+    };
     let state = HashMap::from([
         ("screensaver-active", Value::from(locked)),
-        ("session-state", Value::from(RUNNING)),
+        ("session-state", Value::from(session_state)),
     ]);
     let emitted = async {
         let emitter = SignalEmitter::new(connection, PATH)?;
@@ -248,29 +356,113 @@ async fn announce(connection: &Connection, path: &ObjectPath<'_>, locked: bool) 
     }
 }
 
+async fn announce_all(connection: &Connection, monitors: &Requests, current: &SharedStatus) {
+    let paths: Vec<OwnedObjectPath> = lock(monitors).keys().cloned().collect();
+    for path in paths {
+        announce(connection, &path, current).await;
+    }
+}
+
 /// Tells every monitor when the screen is locked or unlocked
-async fn follow_lock(connection: Connection, session: SessionProxy<'static>, monitors: Requests) {
+async fn follow_lock(
+    connection: Connection,
+    session: SessionProxy<'static>,
+    monitors: Requests,
+    current: SharedStatus,
+) {
     let mut changes = session.receive_locked_hint_changed().await;
-    let mut was = None;
     while let Some(change) = changes.next().await {
         let Ok(locked) = change.get().await else {
             continue;
         };
         // The first one is the value there is, which the monitors were told
-        let first = was.is_none();
-        if was.replace(locked) == Some(locked) || first {
-            continue;
+        if std::mem::replace(&mut status(&current).locked, locked) != locked {
+            announce_all(&connection, &monitors, &current).await;
         }
-        let paths: Vec<OwnedObjectPath> = lock(&monitors).keys().cloned().collect();
-        for path in paths {
-            announce(&connection, &path, locked).await;
+    }
+}
+
+async fn register(manager: &SessionManagerProxy<'_>) {
+    // Without fluo-session there is nothing to be asked about
+    if let Err(error) = manager.register_client().await {
+        eprintln!("Could not register with fluo-session: {error}");
+    }
+}
+
+/// Passes on to the monitors that the session is about to end, or ending
+async fn follow_session(
+    connection: Connection,
+    manager: SessionManagerProxy<'static>,
+    states: SessionStateChangedStream,
+    owners: OwnerChangedStream<'static>,
+    monitors: Requests,
+    current: SharedStatus,
+) {
+    enum Change {
+        State(SessionStateChanged),
+        Owner(Option<UniqueName<'static>>),
+    }
+    let mut changes = stream::select(states.map(Change::State), owners.map(Change::Owner));
+    while let Some(change) = changes.next().await {
+        match change {
+            Change::State(signal) => {
+                let Ok(args) = signal.args() else {
+                    continue;
+                };
+                let waiting =
+                    (args.state == QUERY_END).then(|| lock(&monitors).keys().cloned().collect());
+                let unasked = {
+                    let mut current = status(&current);
+                    current.session_state = args.state;
+                    current.waiting = waiting;
+                    current.answered(None)
+                };
+                // No monitor to wait for
+                if unasked {
+                    respond(&connection).await;
+                }
+                announce_all(&connection, &monitors, &current).await;
+            }
+            // Another session, which has to be told again
+            Change::Owner(Some(_)) => {
+                {
+                    let mut current = status(&current);
+                    current.session_state = RUNNING;
+                    current.waiting = None;
+                }
+                register(&manager).await;
+            }
+            Change::Owner(None) => {}
         }
+    }
+}
+
+/// Stops waiting for `monitor`, and answers fluo-session after the last one
+async fn answered(connection: &Connection, current: &SharedStatus, monitor: &OwnedObjectPath) {
+    let done = status(current).answered(Some(monitor));
+    if done {
+        respond(connection).await;
+    }
+}
+
+async fn respond(connection: &Connection) {
+    let answered = async {
+        SessionManagerProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .query_end_response()
+            .await
+    };
+    if let Err(error) = answered.await {
+        eprintln!("Could not answer fluo-session: {error}");
     }
 }
 
 /// One monitor, until it is closed
 struct Monitor {
     monitors: Requests,
+    status: SharedStatus,
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Session")]
@@ -286,6 +478,7 @@ impl Monitor {
             let path = OwnedObjectPath::from(path.to_owned());
             lock(&self.monitors).remove(&path);
             server.remove::<Monitor, _>(&path).await?;
+            answered(connection, &self.status, &path).await;
         }
         Ok(())
     }
@@ -345,6 +538,7 @@ pub(crate) async fn release_when_gone(
     connection: Connection,
     requests: Requests,
     monitors: Requests,
+    status: SharedStatus,
 ) {
     let changes = async {
         fdo::DBusProxy::new(&connection)
@@ -376,6 +570,7 @@ pub(crate) async fn release_when_gone(
             if let Err(error) = server.remove::<Monitor, _>(&path).await {
                 eprintln!("Could not close {path}: {error}");
             }
+            answered(&connection, &status, &path).await;
         }
     }
 }
@@ -400,6 +595,22 @@ mod tests {
 
     const LOGOUT: u32 = 1;
     const USER_SWITCH: u32 = 2;
+
+    #[test]
+    fn answers_once_when_every_monitor_has() {
+        let path = |name| OwnedObjectPath::try_from(name).unwrap();
+        let mut status = Status::default();
+        assert!(!status.answered(Some(&path("/a"))), "nothing was asked");
+
+        status.waiting = Some(HashSet::from([path("/a"), path("/b")]));
+        assert!(!status.answered(None));
+        assert!(!status.answered(Some(&path("/a"))));
+        assert!(status.answered(Some(&path("/b"))));
+        assert!(!status.answered(Some(&path("/b"))), "answered already");
+
+        status.waiting = Some(HashSet::new());
+        assert!(status.answered(None));
+    }
 
     #[test]
     fn maps_flags_to_logind_locks() {

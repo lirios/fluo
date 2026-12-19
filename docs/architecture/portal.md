@@ -238,12 +238,19 @@ xdg-desktop-portal, leaves the bus without closing, its locks are released
 too.
 
 **`CreateMonitor`** exports `org.freedesktop.impl.portal.Session` at the
-session handle. `StateChanged` then says whether the screen is locked,
-`screensaver-active`, which follows the `LockedHint` of the login session, once
-after the call and each time it changes. `session-state` is always 1, running:
-fluo-session has no query-end phase to report, so `QueryEndResponse` is
-accepted and does nothing. A monitor lasts until `Close`, or until the caller
-leaves the bus.
+session handle. `StateChanged` then says, once after the call and each time one
+of them changes:
+
+- `screensaver-active`: whether the screen is locked, which follows the
+  `LockedHint` of the login session
+- `session-state`: 1, running, 2, query end, or 3, ending
+
+A monitor lasts until `Close`, or until the caller leaves the bus.
+
+**Query end:** with the first monitor, the backend becomes a client of
+fluo-session's [query end](session.md#query-end). When asked, it passes state 2
+on, and answers once every monitor there was has called `QueryEndResponse` or
+is gone. Without monitors it answers at once.
 
 The login session is that of `XDG_SESSION_ID`. The backend does not get that
 variable from fluo-session, so it asks logind for the session it shows for the

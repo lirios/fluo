@@ -1143,6 +1143,113 @@ async fn state(states: &mut zbus::proxy::SignalStream<'_>, session: &ObjectPath<
     matches!(*state["screensaver-active"], Value::Bool(true))
 }
 
+/// fluo-session, as far as asking before it ends goes
+#[derive(Clone, Default)]
+struct SessionManager {
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl SessionManager {
+    fn count(&self, call: &str) -> usize {
+        let calls = self.calls.lock().unwrap();
+        calls.iter().filter(|made| **made == call).count()
+    }
+}
+
+#[interface(name = "io.liri.Fluo.SessionManager")]
+impl SessionManager {
+    fn register_client(&self) {
+        self.calls.lock().unwrap().push("RegisterClient");
+    }
+
+    fn query_end_response(&self) {
+        self.calls.lock().unwrap().push("QueryEndResponse");
+    }
+
+    #[zbus(signal)]
+    async fn session_state_changed(emitter: &SignalEmitter<'_>, state: u32) -> zbus::Result<()>;
+}
+
+/// The handle and `session-state` of the next state
+async fn session_state(states: &mut zbus::proxy::SignalStream<'_>) -> (String, u32) {
+    let signal = next_signal(states).await;
+    let (handle, state): (OwnedObjectPath, Options) = signal.body().deserialize().unwrap();
+    let session_state = u32::try_from(&state["session-state"]).unwrap();
+    (handle.to_string(), session_state)
+}
+
+#[tokio::test]
+async fn asks_monitors_before_the_session_ends() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    const SESSION: &str = "io.liri.Fluo.SessionManager";
+    const SESSION_PATH: &str = "/io/liri/Fluo/SessionManager";
+    let manager = SessionManager::default();
+    let session_bus = serve(&fixture, SESSION, SESSION_PATH, manager.clone()).await;
+    let emitter = SignalEmitter::new(&session_bus, SESSION_PATH).unwrap();
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let inhibit = Proxy::new(&connection, NAME, PATH, INHIBIT).await.unwrap();
+    let mut states = inhibit.receive_signal("StateChanged").await.unwrap();
+
+    let caller = fixture.connect().await;
+    let sessions = [handle("first"), handle("second"), handle("leaving")];
+    for (i, session) in sessions.iter().enumerate() {
+        let on = if i == 2 { &caller } else { &connection };
+        let body = (handle(&format!("m{i}")), session, APP, "");
+        let response: u32 = call(on, INHIBIT, "CreateMonitor", &body).await.unwrap();
+        assert_eq!(response, 0);
+        assert_eq!(session_state(&mut states).await.1, 1);
+    }
+    assert_eq!(manager.count("RegisterClient"), 1);
+
+    SessionManager::session_state_changed(&emitter, 2)
+        .await
+        .unwrap();
+    for _ in &sessions {
+        assert_eq!(session_state(&mut states).await.1, 2);
+    }
+
+    // fluo-session gets its answer once no monitor owes one
+    call::<_, ()>(&connection, INHIBIT, "QueryEndResponse", &(&sessions[0],))
+        .await
+        .unwrap();
+    connection
+        .call_method(
+            Some(NAME),
+            sessions[1].clone(),
+            Some("org.freedesktop.impl.portal.Session"),
+            "Close",
+            &(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manager.count("QueryEndResponse"), 0);
+    drop(caller);
+    eventually(|| manager.count("QueryEndResponse") == 1).await;
+
+    SessionManager::session_state_changed(&emitter, 3)
+        .await
+        .unwrap();
+    assert_eq!(
+        session_state(&mut states).await,
+        (sessions[0].to_string(), 3)
+    );
+
+    // A new fluo-session is told about the backend again, and starts over
+    drop((emitter, session_bus));
+    let _session_bus = serve(&fixture, SESSION, SESSION_PATH, manager.clone()).await;
+    eventually(|| manager.count("RegisterClient") == 2).await;
+    let session = handle("after");
+    let body = (handle("m3"), &session, APP, "");
+    let response: u32 = call(&connection, INHIBIT, "CreateMonitor", &body)
+        .await
+        .unwrap();
+    assert_eq!(response, 0);
+    assert_eq!(session_state(&mut states).await, (session.to_string(), 1));
+}
+
 #[tokio::test]
 async fn tells_monitors_when_the_screen_is_locked() {
     let Some(mut fixture) = Fixture::new() else {

@@ -8,6 +8,84 @@ mod common;
 use std::{fs, time::Duration};
 
 use common::*;
+use futures_util::StreamExt;
+use zbus::{Connection, Proxy, proxy::SignalStream};
+
+/// A connection the session asks before it ends, and what it is told
+async fn client(fixture: &Fixture) -> (Proxy<'static>, SignalStream<'static>) {
+    let connection: Connection = fixture.bus.connect().await;
+    let manager = Proxy::new(
+        &connection,
+        MANAGER,
+        "/io/liri/Fluo/SessionManager",
+        MANAGER,
+    )
+    .await
+    .unwrap();
+    let states = manager.receive_signal("SessionStateChanged").await.unwrap();
+    manager
+        .call::<_, _, ()>("RegisterClient", &())
+        .await
+        .unwrap();
+    (manager, states)
+}
+
+async fn next_state(states: &mut SignalStream<'_>) -> u32 {
+    let signal = tokio::time::timeout(Duration::from_secs(10), states.next())
+        .await
+        .expect("no signal came")
+        .unwrap();
+    signal.body().deserialize().unwrap()
+}
+
+#[tokio::test]
+async fn asks_its_clients_before_it_ends() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let connection = fixture.bus.connect().await;
+    let mut session = fixture.session(&["--no-systemd"]);
+    wait_for_name(&connection, MANAGER).await;
+    fixture.env_of("autostart.env").await;
+    let (manager, mut states) = client(&fixture).await;
+    // One that leaves is not waited for
+    drop(client(&fixture).await);
+
+    assert!(fixture.logout().await.success());
+    assert_eq!(next_state(&mut states).await, 2);
+    // Everything runs until the client answers
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(session.try_wait().unwrap().is_none());
+    assert!(fixture.log().is_empty(), "{:?}", fixture.log());
+
+    let answered = tokio::time::Instant::now();
+    manager
+        .call::<_, _, ()>("QueryEndResponse", &())
+        .await
+        .unwrap();
+    assert_eq!(next_state(&mut states).await, 3);
+    assert!(wait_for_exit(&mut session).await.success());
+    // Well before the time the session gives up
+    assert!(answered.elapsed() < Duration::from_millis(1500));
+}
+
+#[tokio::test]
+async fn ends_without_a_client_that_does_not_answer() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let connection = fixture.bus.connect().await;
+    let mut session = fixture.session(&["--no-systemd"]);
+    wait_for_name(&connection, MANAGER).await;
+    fixture.env_of("autostart.env").await;
+    let (_manager, mut states) = client(&fixture).await;
+
+    assert!(fixture.logout().await.success());
+    assert_eq!(next_state(&mut states).await, 2);
+    assert_eq!(next_state(&mut states).await, 3);
+    assert!(wait_for_exit(&mut session).await.success());
+    assert!(fixture.log().contains(&"autostart-stopped".to_owned()));
+}
 
 #[tokio::test]
 async fn runs_launches_and_logs_out_in_order() {
