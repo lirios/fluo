@@ -80,7 +80,10 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
         .at(PATH, account::Account::new(shell.clone()))
         .await?;
     server
-        .at(PATH, background::Background::new(app_states.clone()))
+        .at(
+            PATH,
+            background::Background::new(app_states.clone(), shell.clone()),
+        )
         .await?;
     server.at(PATH, email::Email).await?;
     let inhibit = inhibit::Inhibit::default();

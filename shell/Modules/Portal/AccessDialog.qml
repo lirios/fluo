@@ -27,6 +27,24 @@ PortalDialog {
     // The value picked for each choice
     property var selection: []
 
+    // The choices of a request about running in the background, which come
+    // without labels
+    function backgroundChoices(choices: var): var {
+        const labels = {
+            "allow": qsTr("Allow"),
+            "forbid": qsTr("Don’t allow")
+        };
+        return choices.map(choice => ({
+                    "id": choice.id,
+                    "label": choice.label,
+                    "selected": choice.selected,
+                    "options": choice.options.map(option => ({
+                                "id": option.id,
+                                "label": labels[option.id] ?? option.id
+                            }))
+                }));
+    }
+
     // The name of an application, or its ID when it is not installed
     function appName(appId: string): string {
         return DesktopEntries.byId(appId)?.name ?? appId;
@@ -146,7 +164,7 @@ PortalDialog {
                         text: choice.modelData.label
                         textFormat: Text.PlainText
                         typescale: MD.Tokens.typescale.titleSmall
-                        visible: !choice.yesOrNo
+                        visible: !choice.yesOrNo && text !== ""
                     }
 
                     Repeater {
@@ -176,7 +194,8 @@ PortalDialog {
         function onAccessRequested(ticket: int, appId: string, kind: string, subject: string, image: string, title: string, subtitle: string, body: string, denyLabel: string, grantLabel: string, icon: string, choices: var) {
             const app = appId ? dialog.appName(appId) : qsTr("An application");
             dialog.kind = kind;
-            dialog.subject = subject;
+            // Part of the text rather than a line of its own
+            dialog.subject = kind === "background" ? "" : subject;
             dialog.image = image;
             switch (kind) {
             case "account":
@@ -186,6 +205,10 @@ PortalDialog {
             case "wallpaper":
                 dialog.title = qsTr("Change the wallpaper?");
                 dialog.text = qsTr("%1 wants to use this picture as the wallpaper.").arg(app);
+                break;
+            case "background":
+                dialog.title = qsTr("Run in the background?");
+                dialog.text = qsTr("%1 is running without a window.").arg(subject || app);
                 break;
             case "usb":
                 dialog.title = qsTr("Allow access to USB devices?");
@@ -201,6 +224,11 @@ PortalDialog {
             if (kind === "wallpaper") {
                 dialog.denyLabel = qsTr("Cancel");
                 dialog.grantLabel = qsTr("Set wallpaper");
+            }
+            if (kind === "background") {
+                dialog.denyLabel = qsTr("Not now");
+                dialog.grantLabel = qsTr("OK");
+                choices = dialog.backgroundChoices(choices);
             }
             dialog.iconSource = icon ? Quickshell.iconPath(icon, true) : "";
             dialog.selection = choices.map(choice => choice.selected);

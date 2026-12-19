@@ -12,8 +12,8 @@ but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
 It implements the portals that need no user interface, and the ones whose
-dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser` and `Usb`, and the preview of
-`Wallpaper`.
+dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser`,
+`Usb`, the question of `Background` and the preview of `Wallpaper`.
 xdg-desktop-portal takes the others from another backend.
 
 ## Starting
@@ -95,7 +95,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Access` | | A dialog of the shell's |
 | `Account` | | AccountsService and a dialog of the shell's |
 | `AppChooser` | | A dialog of the shell's |
-| `Background` | | The compositor's `wlr-foreign-toplevel-management` |
+| `Background` | | The compositor's `wlr-foreign-toplevel-management` and a dialog of the shell's |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
 | `Inhibit` | | logind inhibitor locks |
 | `Lockdown` | | Settei |
@@ -168,9 +168,11 @@ connection the list stays empty.
 
 **`RunningApplicationsChanged`** is emitted when the list changes.
 
-**`NotifyBackground`** answers at once with `result` 2, which allows this
-instance. Asking the user needs a dialog of its own, which the shell does not
-have yet.
+**`NotifyBackground`** asks whether an application may run without a window,
+with a choice of *Allow* or *Don't allow*. The `result` is 1 or 0, which
+xdg-desktop-portal remembers, and it kills an application that is not allowed.
+Dismissing the dialog, or having no shell to show it, is 2, which allows this
+instance only: a key press never gets an application killed.
 
 **`EnableAutostart`** is not implemented. It is deprecated, and
 xdg-desktop-portal writes autostart files itself.
@@ -337,6 +339,7 @@ so that they are translated:
 | --- | --- |
 | empty | The title, subtitle and body of the Access portal |
 | `account` | The user's name as `subject`, their picture as `image`, and the reason as `body` |
+| `background` | The application's name as `subject`, and one choice between `allow` and `forbid` |
 | `usb` | The devices, as yes or no choices |
 | `wallpaper` | The new picture as `image` |
 
@@ -480,6 +483,5 @@ tested without a session is the dialogs themselves.
   wait under it.
 - **`AppChooser`** returns no activation token, so the chosen application may
   not come to the front.
-- **`NotifyBackground`** never asks the user.
 - **Inhibit** cannot hold back logging out or switching users.
 - **Email** ignores `activation_token`, because the launcher takes none.

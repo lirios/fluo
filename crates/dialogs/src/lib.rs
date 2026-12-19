@@ -78,6 +78,10 @@ impl Choice {
 /// The `kind` of a request for the user's details: its subject is their name,
 /// its image their picture, and its body why the application wants them
 pub const ACCOUNT: &str = "account";
+/// The `kind` of a request about an application that runs without a window: its
+/// subject is the application's name, and its one choice has the options
+/// `allow` and `forbid`, which the shell labels
+pub const BACKGROUND: &str = "background";
 /// The `kind` of a request for USB devices: its choices are the devices
 pub const USB: &str = "usb";
 /// The `kind` of a request to change the wallpaper: its image is the new one
@@ -92,7 +96,7 @@ pub const WALLPAPER: &str = "wallpaper";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AccessRequest {
     pub app_id: String,
-    /// Empty, or one of [`ACCOUNT`], [`USB`] and [`WALLPAPER`]
+    /// Empty, or one of [`ACCOUNT`], [`BACKGROUND`], [`USB`] and [`WALLPAPER`]
     pub kind: String,
     /// What a question with a kind is about, or empty
     pub subject: String,

@@ -42,8 +42,10 @@ pub mod qobject {
         /// With an empty `kind` the texts are `title`, `subtitle` and `body`.
         /// Otherwise the shell writes them: `account` asks to share the
         /// user's name, `subject`, and picture, `image`, for the reason in
-        /// `body`; `usb` asks for the USB devices in `choices`; `wallpaper`
-        /// asks to show `image` on the desktop.
+        /// `body`; `background` asks whether the application named `subject`
+        /// may go on without a window, with a choice of `allow` or `forbid`;
+        /// `usb` asks for the USB devices in `choices`; `wallpaper` asks to
+        /// show `image` on the desktop.
         ///
         /// Each of `choices` has an `id`, a `label`, `options` with an `id`
         /// and a `label` each, and the `selected` value. Without options it

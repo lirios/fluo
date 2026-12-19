@@ -985,6 +985,46 @@ async fn sets_a_previewed_wallpaper_only_when_accepted() {
     assert_eq!(*picture(&connection).await, Value::from(uri));
 }
 
+/// Calls NotifyBackground, which answers once the user did
+fn notify_background(connection: &Connection, token: &str) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let body = (handle, APP, "Example");
+        call(&connection, BACKGROUND, "NotifyBackground", &body).await
+    })
+}
+
+#[tokio::test]
+async fn asks_before_an_application_runs_in_the_background() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    // Allow, don't allow, and dismissing the question
+    for (token, choice, result) in [
+        ("allow", Some("allow"), 1u32),
+        ("forbid", Some("forbid"), 0),
+        ("dismiss", None, 2),
+    ] {
+        let pending = notify_background(&connection, token);
+        let (ticket, request) = shown(&events).await;
+        assert_eq!(request.kind, "background");
+        assert_eq!(request.subject, "Example");
+        assert_eq!(request.choices[0].selected, "allow");
+        match choice {
+            Some(choice) => service.grant(ticket, &[choice.to_owned()]),
+            None => service.deny(ticket),
+        }
+        let (answer, results) = response(pending).await;
+        assert_eq!(answer, 0);
+        assert_eq!(*results["result"], Value::from(result), "{token}");
+    }
+}
+
 #[tokio::test]
 async fn takes_the_user_from_the_password_database_without_accountsservice() {
     let Some(mut fixture) = Fixture::new() else {
