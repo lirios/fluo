@@ -30,6 +30,11 @@ Scope {
     // Icon shown above the title, drawn in one color as symbolic icons are
     property url iconSource
 
+    // Material Symbol shown above the title, instead of an icon
+    property string symbol
+
+    readonly property bool _hasIcon: iconSource.toString() !== "" || symbol !== ""
+
     // Whether another dialog may take the place of this one, closing it
     property bool yields: false
 
@@ -151,13 +156,21 @@ Scope {
                     }
                 }
 
+                MD.Symbol {
+                    Layout.alignment: Qt.AlignHCenter
+
+                    name: dialog.symbol
+                    color: MD.Style.secondaryColor
+                    visible: dialog.symbol !== ""
+                }
+
                 MD.Label {
                     Layout.fillWidth: true
 
                     text: dialog.title
                     textFormat: Text.PlainText
                     typescale: MD.Tokens.typescale.headlineSmall
-                    horizontalAlignment: dialog.iconSource.toString() !== "" ? Text.AlignHCenter : Text.AlignLeft
+                    horizontalAlignment: dialog._hasIcon ? Text.AlignHCenter : Text.AlignLeft
                     wrapMode: MD.Label.Wrap
                     // A long one would push the actions off the screen
                     maximumLineCount: 3

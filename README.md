@@ -37,7 +37,8 @@ files:
 
 The following are required at run time:
 
-* [Quickshell](https://quickshell.org)
+* [Quickshell](https://quickshell.org), with its polkit service
+  (`Quickshell.Services.Polkit`)
 * [fluid](https://github.com/lirios/fluid)
 * [settei](https://github.com/lirios/settei), which also provides
   `settei-compile-schemas` to compile the settings schemas at installation

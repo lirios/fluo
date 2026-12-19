@@ -54,7 +54,7 @@ Changing another account, and adding or removing one, needs authorization from
 polkit (`org.freedesktop.accounts.user-administration`), so those settings are
 disabled until the user presses Unlock, in the app bar or above the page, and
 authenticates, as in the old Liri settings. The picture, name and email of your
-own account are not locked. [Polkit](polkit.md) says how. A new account gets its password, or the choice to set one at
+own account are not locked. [Polkit](polkit.md#locking-a-page) says how. A new account gets its password, or the choice to set one at
 the next login or to have none, in a second request once it exists. A QML
 singleton, `UserCreator`, holds it until then, so that leaving the module while
 polkit asks does not leave the account without one.
@@ -145,5 +145,4 @@ directories of `QML_IMPORT_PATH`.
   be changed yet.
 - The language and formats do not change applications that are already running.
 - Without a GPU, account pictures show square.
-- Unlocking needs a polkit agent in the session, which Fluo does not run yet.
 - There is nothing for networks, Bluetooth or sound.

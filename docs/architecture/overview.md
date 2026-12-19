@@ -52,7 +52,7 @@ do this already.
 | Module | Provides |
 | --- | --- |
 | `Fluo.Services.AccountsService` | The user accounts: see [accounts](accounts.md) |
-| `Fluo.Services.Polkit` | `AuthorizedAction`, a lock for a polkit action: see [polkit](polkit.md) |
+| `Fluo.Services.Polkit` | `AuthorizedAction`, a lock for a polkit action: see [polkit](polkit.md#locking-a-page) |
 | `Fluo.Services.Brightness` | The backlight devices and their brightness: see [brightness](brightness.md) |
 | `Fluo.Services.Computer` | What the device can do, its power supply, batteries and power profiles: see [computer](computer.md) |
 | `Fluo.Session` | The shell's side of the session: see [the session](session.md#fluosession) |
@@ -64,6 +64,7 @@ do this already.
 - [The tty backend](tty-backend.md): running on a console
 - [The shell link](shell-link.md): the protocol between the compositor and the shell
 - [Keybindings](keybindings.md): keyboard shortcuts
+- [Polkit](polkit.md): the shell's authentication agent, and locking pages
 - [The on-screen display](osd.md): feedback for the volume and brightness keys
 - [Media players](media.md): the controls in quick settings and the media keys
 - [The session](session.md): `fluo-session`, its D-Bus interfaces, systemd, logind and locking

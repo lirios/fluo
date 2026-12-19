@@ -9,6 +9,7 @@ import qs.Modules.Background
 import qs.Modules.Lock
 import qs.Modules.Notifications
 import qs.Modules.Osd
+import qs.Modules.Polkit
 import qs.Modules.Portal
 import qs.Modules.Power
 import qs.Modules.Shelf
@@ -34,6 +35,8 @@ ShellRoot {
     AppChooserDialog {}
 
     InstallDialog {}
+
+    AuthenticationDialog {}
 
     Lock {}
 

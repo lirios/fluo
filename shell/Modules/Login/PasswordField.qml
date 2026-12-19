@@ -17,9 +17,12 @@ MD.TextField {
     // False for answers that are not secret, such as a user name
     property bool secret: true
     property bool passwordVisible: false
+    // False when something else submits the answer, besides Return
+    property bool submitButton: true
 
     function reset() {
         passwordField.text = "";
+        passwordField.passwordVisible = false;
         passwordField.forceActiveFocus();
     }
 
@@ -45,6 +48,7 @@ MD.TextField {
         }
 
         MD.IconButton {
+            visible: passwordField.submitButton
             icon.name: "send"
             onClicked: {
                 passwordField.authenticationRequested();
