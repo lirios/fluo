@@ -65,6 +65,7 @@ do this already.
 - [The shell link](shell-link.md): the protocol between the compositor and the shell
 - [Keybindings](keybindings.md): keyboard shortcuts
 - [The on-screen display](osd.md): feedback for the volume and brightness keys
+- [Media players](media.md): the controls in quick settings and the media keys
 - [The session](session.md): `fluo-session`, its D-Bus interfaces, systemd, logind and locking
 - [The greeter](greeter.md): the login screen for greetd
 - [The portal](portal.md): the backend for `xdg-desktop-portal`
