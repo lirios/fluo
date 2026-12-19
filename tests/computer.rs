@@ -5,10 +5,13 @@
 //! on a private bus that stands in for the system bus.
 
 mod common;
+#[path = "../crates/power/tests/common/mod.rs"]
+mod upower;
 
 use std::sync::{Arc, Mutex};
 
 use fluo_qml_tests::Qml;
+use upower::{Device, MockProfiles, MockUPower};
 use zbus::{fdo, interface};
 
 #[derive(Clone, Default)]
@@ -47,26 +50,6 @@ impl Logind {
     }
 }
 
-struct Upower;
-
-#[interface(name = "org.freedesktop.UPower")]
-impl Upower {
-    #[zbus(property)]
-    fn on_battery(&self) -> bool {
-        true
-    }
-
-    #[zbus(property)]
-    fn lid_is_present(&self) -> bool {
-        true
-    }
-
-    #[zbus(property)]
-    fn lid_is_closed(&self) -> bool {
-        false
-    }
-}
-
 const MEMBERS: &str = r#"
     readonly property var computer: Computer
     property var failures: []
@@ -99,17 +82,26 @@ fn main() {
             .at("/org/freedesktop/login1", logind.clone())
             .await
             .unwrap();
-        server.at("/org/freedesktop/UPower", Upower).await.unwrap();
         daemons
             .request_name("org.freedesktop.login1")
             .await
             .unwrap();
         daemons
-            .request_name("org.freedesktop.UPower")
-            .await
-            .unwrap();
-        daemons
     });
+    // A mouse that only tells roughly how charged it is
+    let mouse = Device {
+        battery_level: 8,
+        ..Device::mouse()
+    };
+    let upower = runtime.block_on(async {
+        MockUPower::start(
+            setup.bus.connect().await,
+            "PowerOff",
+            &[("battery_BAT0", Device::battery()), ("mouse", mouse)],
+        )
+        .await
+    });
+    let profiles = runtime.block_on(async { MockProfiles::start(setup.bus.connect().await).await });
 
     let mut qml = Qml::load(&setup.modules, "Fluo.Services.Computer", MEMBERS);
     qml.wait_for("computer.login1Available", "true");
@@ -125,8 +117,36 @@ fn main() {
 
     // It reads the power state
     qml.wait_for("computer.powerSource", "1");
-    qml.wait_for("computer.lidPresent", "true");
+    qml.wait_for("computer.lidPresent", "false");
     qml.wait_for("computer.lidClosed", "false");
+
+    // It lists the batteries
+    qml.wait_for(
+        "computer.batteries.map(b => `${b.kind}:${b.name}:${b.percentage}:${b.level}:${b.state}`).join()",
+        "battery:Internal:80::discharging,mouse:MX Mouse:-1:full:discharging",
+    );
+    runtime.block_on(upower.remove("mouse"));
+    qml.wait_for("computer.batteries.length", "1");
+
+    // It follows the power profiles, and chooses one
+    qml.wait_for("computer.powerProfilesAvailable", "true");
+    qml.wait_for(
+        "computer.powerProfiles.join()",
+        "power-saver,balanced,performance",
+    );
+    qml.wait_for("computer.powerProfile", "balanced");
+    qml.eval("computer.powerProfile = 'power-saver'");
+    qml.wait_for("computer.powerProfile", "power-saver");
+    runtime.block_on(profiles.degrade("lap-detected"));
+    qml.wait_for("computer.performanceDegraded", "lap-detected");
+    qml.eval("computer.powerProfile = 'performance'");
+    qml.wait_for(
+        "failures.join()",
+        "SetPowerProfile org.freedesktop.DBus.Error.AccessDenied",
+    );
+    qml.eval("failures = []");
+    runtime.block_on(profiles.stop());
+    qml.wait_for("computer.powerProfilesAvailable", "false");
 
     // It performs actions
     qml.eval("computer.suspend()");

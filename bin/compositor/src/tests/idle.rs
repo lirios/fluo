@@ -123,3 +123,46 @@ fn the_stages_are_asked_of_the_backend_and_logind_locks_hold_them_back() {
         ]
     );
 }
+
+#[test]
+fn an_inhibitor_undims_a_screen_that_has_not_blanked() {
+    let mut harness = Harness::new();
+    let stages = [
+        (Stage::Dim, Duration::from_secs(5)),
+        (Stage::Blank, Duration::from_secs(10)),
+    ];
+    harness.aurora.set_idle_stages(&stages, Instant::now());
+    let asked = |harness: &mut Harness| std::mem::take(&mut harness.aurora.backend_requests);
+    let stage = |stage, idle| BackendRequest::Idle { stage, idle };
+
+    // A lock held already keeps the screen from dimming
+    harness.aurora.idle.blocked = What::IDLE;
+    told(&mut harness, later(60));
+    assert!(asked(&mut harness).is_empty());
+
+    harness.aurora.idle.blocked = What::empty();
+    told(&mut harness, later(0));
+    told(&mut harness, later(5));
+    assert_eq!(asked(&mut harness), [stage(Stage::Dim, true)]);
+    harness.aurora.idle.blocked = What::IDLE;
+    told(&mut harness, later(5));
+    assert_eq!(asked(&mut harness), [stage(Stage::Dim, false)]);
+
+    // Once blank, it stays as it is until the user is back
+    harness.aurora.idle.blocked = What::empty();
+    told(&mut harness, later(0));
+    told(&mut harness, later(10));
+    assert_eq!(
+        asked(&mut harness),
+        [stage(Stage::Dim, true), stage(Stage::Blank, true)]
+    );
+    harness.aurora.idle.blocked = What::IDLE;
+    told(&mut harness, later(10));
+    assert!(asked(&mut harness).is_empty());
+
+    harness.key(KEY_A, KeyState::Pressed);
+    assert_eq!(
+        asked(&mut harness),
+        [stage(Stage::Dim, false), stage(Stage::Blank, false)]
+    );
+}

@@ -44,6 +44,9 @@ The following are required at run time:
 * [AccountsService](https://gitlab.freedesktop.org/accountsservice/accountsservice),
   [polkit](https://gitlab.freedesktop.org/polkit/polkit),
   [UPower](https://gitlab.freedesktop.org/upower/upower) and systemd-logind
+* Optionally, for power profiles,
+  [power-profiles-daemon](https://gitlab.freedesktop.org/upower/power-profiles-daemon)
+  or `tuned-ppd`
 
 ## Installation
 

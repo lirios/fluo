@@ -33,6 +33,10 @@ pub(crate) const LONG_PRESS: Duration = Duration::from_secs(5);
 /// When the session counts as idle if neither the screen blanks nor locks
 const IDLE_HINT_DELAY: Duration = Duration::from_secs(300);
 
+/// How long before blanking the screen dims, or half the time to blanking if
+/// that is shorter
+const DIM_BEFORE_BLANK: Duration = Duration::from_secs(30);
+
 /// How long until looking again whether to suspend, when something was in the
 /// way
 pub(crate) const SUSPEND_RETRY: Duration = Duration::from_secs(60);
@@ -146,6 +150,10 @@ pub(crate) struct Policy {
     lock_after: Option<Duration>,
     suspend_after: Option<Duration>,
     suspend_after_on_ac: Option<Duration>,
+    /// Whether the screen dims before it blanks
+    dim: bool,
+    /// What it dims to, in percent of the maximum
+    dim_brightness: u32,
 }
 
 impl Policy {
@@ -165,16 +173,24 @@ impl Policy {
                 Err(error) => Err(format!("{key}: {error}")),
             }
         }
-        fn delay(engine: &SettingsEngine, key: &str) -> Result<Option<Duration>, String> {
+        fn number(engine: &SettingsEngine, key: &str) -> Result<u32, String> {
             match engine.get(key) {
-                Ok(Value::Uint32(seconds)) => {
-                    Ok((seconds > 0).then(|| Duration::from_secs(seconds.into())))
-                }
+                Ok(Value::Uint32(number)) => Ok(number),
                 Ok(_) => Err(format!("{key}: not an unsigned number")),
                 Err(error) => Err(format!("{key}: {error}")),
             }
         }
+        fn delay(engine: &SettingsEngine, key: &str) -> Result<Option<Duration>, String> {
+            let seconds = number(engine, key)?;
+            Ok((seconds > 0).then(|| Duration::from_secs(seconds.into())))
+        }
         Ok(Policy {
+            dim: match engine.get("idle-dim") {
+                Ok(Value::Bool(dim)) => dim,
+                Ok(_) => return Err("idle-dim: not a boolean".into()),
+                Err(error) => return Err(format!("idle-dim: {error}")),
+            },
+            dim_brightness: number(engine, "idle-dim-brightness")?,
             blank_after: delay(engine, "idle-blank-delay")?,
             lock_after: delay(engine, "idle-lock-delay")?,
             suspend_after: delay(engine, "idle-suspend-delay")?,
@@ -201,15 +217,25 @@ impl Policy {
             .into_iter()
             .flatten()
             .min();
+        let dim_after = self
+            .blank_after
+            .filter(|_| self.dim)
+            .map(|blank| blank - DIM_BEFORE_BLANK.min(blank / 2));
         [
             (Stage::Hint, Some(hint)),
             (Stage::Lock, lock_after),
+            (Stage::Dim, dim_after),
             (Stage::Blank, self.blank_after),
             (Stage::Suspend, suspend),
         ]
         .into_iter()
         .filter_map(|(stage, after)| Some((stage, after?)))
         .collect()
+    }
+
+    /// What a dimmed screen is dimmed to, in percent of the maximum
+    pub(crate) fn dim_brightness(&self) -> u32 {
+        self.dim_brightness
     }
 
     /// Whether to suspend a user who has been away for `idle_for`, or else how
@@ -382,6 +408,8 @@ mod tests {
                 lock_after: seconds(300),
                 suspend_after: seconds(900),
                 suspend_after_on_ac: None,
+                dim: true,
+                dim_brightness: 30,
             }
         );
     }
@@ -400,7 +428,30 @@ mod tests {
         ] {
             engine.set(key, &Value::Uint32(value)).unwrap();
         }
+        engine.set("idle-dim", &Value::Bool(false)).unwrap();
         Policy::read(&engine).unwrap()
+    }
+
+    #[test]
+    fn the_screen_dims_shortly_before_it_blanks() {
+        let dimmed = |dim, blank: u32| {
+            let (engine, _) = engine();
+            engine.set("idle-dim", &Value::Bool(dim)).unwrap();
+            engine
+                .set("idle-blank-delay", &Value::Uint32(blank))
+                .unwrap();
+            let stages = Policy::read(&engine).unwrap().stages(true);
+            stages
+                .into_iter()
+                .find(|(stage, _)| *stage == Stage::Dim)
+                .map(|(_, after)| after.as_secs())
+        };
+        assert_eq!(dimmed(true, 300), Some(270));
+        // Halfway when blanking comes soon
+        assert_eq!(dimmed(true, 40), Some(20));
+        // Not without blanking, or when turned off
+        assert_eq!(dimmed(true, 0), None);
+        assert_eq!(dimmed(false, 300), None);
     }
 
     #[test]

@@ -28,7 +28,7 @@ use zbus::{
 };
 
 use crate::{
-    autostart, compositor,
+    autostart, battery, compositor,
     environment::{Environment, SESSION_VARIABLES},
     launcher::{self, Launcher},
     locale::Locale,
@@ -183,6 +183,10 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     }
     if let Err(error) = powermanagement::serve(&bus, logind.as_ref()).await {
         eprintln!("Could not provide {}: {error}", powermanagement::INTERFACE);
+    }
+    // The desktop Fluo runs in warns already
+    if !options.nested {
+        tokio::spawn(battery::watch(bus.clone()));
     }
 
     let (mut compositor, mut compositor_vars) =

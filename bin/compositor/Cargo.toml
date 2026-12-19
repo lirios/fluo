@@ -15,6 +15,8 @@ fluo-shell-protocol = { path = "../../crates/shell-protocol", features = ["serve
 pango = "0.21"
 pangocairo = "0.21"
 rustix = { version = "1", features = ["fs"] }
+# Restores the backlight before a signal ends the compositor
+signal-hook = "0.3"
 # The tty backend opens devices through logind, so libseat is left out
 smithay = { version = "0.7", default-features = false, features = [
     "backend_drm",

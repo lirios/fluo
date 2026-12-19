@@ -73,7 +73,7 @@ threads of `fluo-logind` and reach the event loop through a channel:
 | `Active(false)` (`PropertiesChanged`) | Suspends libinput, and pauses DRM if it is not yet |
 | `ResumeDevice` of the GPU | Activates DRM, resets its buffers and looks at the screens again |
 | `Active(true)` | Resumes libinput, and does the same if DRM is still paused |
-| `PrepareForSleep(true)` | Nothing. The shell locks the screen before sleep, and Fluo holds no sleep inhibitor |
+| `PrepareForSleep(true)` | Restores a dimmed backlight. The shell locks the screen before sleep, and Fluo holds no sleep inhibitor |
 | `PrepareForSleep(false)` | Resets the screen's state and buffers, and looks at the screens again |
 
 The descriptor that `ResumeDevice` carries shares its file with the one Fluo
@@ -203,6 +203,24 @@ of its range, and never to 0, which turns some panels off. `fluo-backlight`
 first by kind (firmware, platform, raw), reads its current value again, and
 writes the new one through logind's `SetBrightness`, with `fluo-logind`. That
 needs no root and no udev rule. Without a backlight, the keys do nothing.
+
+**Dimming** a user who is [away](compositor.md#idling) is in
+`bin/compositor/src/backlight.rs` too. A screen that is darker than the target
+already is left alone, as is a screen without a backlight. The brightness from
+before comes back:
+
+- with input, or an inhibitor that appears before the screen blanks
+- before sleep. Fluo holds no sleep inhibitor, so this relies on the time that
+  the shell takes to lock; if sleep comes first, waking restores it
+- when leaving the console. If logind refuses that of a session no longer in
+  front, coming back restores it
+- when the compositor ends. The session ends it with `SIGTERM`, so it handles
+  that, `SIGINT` and `SIGHUP`: it restores the brightness, then ends as the
+  signal would have ended it. A crash or `SIGKILL` leaves the screen dim
+
+A brightness that someone else changed in the meantime is kept. logind does not
+answer `SetBrightness`, so a brightness key right after restoring steps from
+the restored value, whether or not sysfs shows it yet.
 
 ## Current limits
 

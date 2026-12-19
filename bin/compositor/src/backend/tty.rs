@@ -11,11 +11,12 @@ mod session;
 
 use std::{
     error::Error,
+    os::unix::net::UnixStream,
     path::Path,
     time::{Duration, Instant},
 };
 
-use fluo_backlight::{SYSFS_BACKLIGHT, devices, preferred};
+use fluo_backlight::SYSFS_BACKLIGHT;
 use fluo_logind::{
     What,
     brightness::Writer,
@@ -23,6 +24,7 @@ use fluo_logind::{
     power::Action,
 };
 use rustix::fs::OFlags;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use smithay::{
     backend::{
         allocator::{
@@ -46,8 +48,9 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::{
-            EventLoop, LoopHandle, RegistrationToken,
+            EventLoop, Interest, LoopHandle, Mode as PollMode, PostAction, RegistrationToken,
             channel::Event as Channel,
+            generic::Generic,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{self, connector, crtc},
@@ -63,6 +66,7 @@ use self::{
     session::LogindSession,
 };
 use crate::{
+    backlight::{self, Backlight},
     cursor::Cursors,
     idle::{Stage, Watched},
     input::{BackendRequest, PowerKey},
@@ -143,9 +147,8 @@ pub(crate) struct Tty {
     /// Set while another session has the GPU.
     paused: bool,
     cursors: Cursors,
-    /// The backlight device of the screen, and the way to set it.
-    backlight: Option<String>,
-    brightness: Option<Writer>,
+    /// The backlight of the screen, which is restored when this goes
+    backlight: Backlight,
     /// Asks logind for what it takes its hands for
     logind: Option<logind::Caller>,
     /// None when the settings cannot be read
@@ -252,7 +255,14 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         Some(session.controller().path().clone()),
     )
     .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
-    .ok();
+    .ok()
+    .map(|writer| {
+        Box::new(move |name: &str, raw| {
+            writer
+                .set_backlight(name, raw)
+                .map_err(|error| error.to_string())
+        }) as backlight::Write
+    });
     // Only here: nested, the keys, the lid and idling belong to the host
     // desktop
     let connection = session.controller().connection().inner().clone();
@@ -319,8 +329,7 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         renderer,
         driven: None,
         cursors: Cursors::from_env(),
-        backlight: None,
-        brightness,
+        backlight: Backlight::new(SYSFS_BACKLIGHT, brightness),
         logind: caller,
         power,
         role,
@@ -418,6 +427,9 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
             }
         })?;
     }
+    // The session ends the compositor with a signal, which would leave a
+    // dimmed screen dim
+    restore_backlight_on_signals(&handle)?;
     handle.insert_source(logind_events, |event, _, runtime| {
         if let Channel::Msg(event) = event {
             logind(runtime, event);
@@ -438,6 +450,24 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         runtime::stop,
     )?;
     runtime::run(event_loop, runtime, fulfil, render)
+}
+
+/// Restores the backlight when a signal ends the compositor, which then ends
+/// as the signal would have ended it
+fn restore_backlight_on_signals(
+    handle: &LoopHandle<'static, Runtime<Tty>>,
+) -> Result<(), Box<dyn Error>> {
+    for signal in [SIGTERM, SIGINT, SIGHUP] {
+        let (reader, writer) = UnixStream::pair()?;
+        signal_hook::low_level::pipe::register(signal, writer)?;
+        let source = Generic::new(reader, Interest::READ, PollMode::Level);
+        handle.insert_source(source, move |_, _, runtime| {
+            runtime.backend.backlight.restore();
+            signal_hook::low_level::emulate_default_handler(signal)?;
+            Ok(PostAction::Remove)
+        })?;
+    }
+    Ok(())
 }
 
 /// Does what the compositor asked for
@@ -467,7 +497,8 @@ impl Tty {
         if undocked {
             self.lid_closed_request(false, false);
         }
-        self.choose_backlight(chosen.map(|connector| connector.name.as_str()));
+        self.backlight
+            .choose(chosen.map(|connector| connector.name.as_str()));
         let current = self.driven.as_ref().map(|driven| driven.connector);
         if current == chosen.map(|connector| connector.handle) {
             return;
@@ -563,12 +594,6 @@ impl Tty {
         }
     }
 
-    /// Picks the backlight of the screen being driven.
-    fn choose_backlight(&mut self, connector: Option<&str>) {
-        let devices = devices(Path::new(SYSFS_BACKLIGHT));
-        self.backlight = preferred(&devices, connector).map(|index| devices[index].name.clone());
-    }
-
     fn fulfil(&mut self, aurora: &mut Aurora, request: BackendRequest) {
         match request {
             BackendRequest::SwitchVt(vt) => {
@@ -595,22 +620,7 @@ impl Tty {
                     self.lid_closed_request(self.docked, self.lid_added);
                 }
             }
-            BackendRequest::Brightness(step) => {
-                let (Some(name), Some(writer)) = (&self.backlight, &self.brightness) else {
-                    return;
-                };
-                // Someone else may have changed it since
-                let device = match fluo_backlight::Device::read(Path::new(SYSFS_BACKLIGHT), name) {
-                    Ok(device) => device,
-                    Err(error) => {
-                        eprintln!("Could not read the backlight {name}: {error}");
-                        return;
-                    }
-                };
-                if let Err(error) = writer.set_backlight(name, device.step(step)) {
-                    eprintln!("Could not set the backlight {name}: {error}");
-                }
-            }
+            BackendRequest::Brightness(step) => self.backlight.step(step),
             BackendRequest::Idle { stage, idle } => self.idle_stage(aurora, stage, idle),
         }
     }
@@ -635,10 +645,21 @@ impl Tty {
         match stage {
             // A session in the background says for itself that it is idle
             Stage::Hint => self.perform(Some(Request::IdleHint(idle || self.paused))),
+            Stage::Dim if idle => self.dim(),
+            Stage::Dim => self.backlight.restore(),
             Stage::Blank => self.set_blanked(aurora, idle),
             Stage::Lock if idle && !aurora.is_locked() => self.perform(Some(Request::LockSession)),
             Stage::Suspend if idle => self.idle_suspend(aurora),
             Stage::Lock | Stage::Suspend => {}
+        }
+    }
+
+    /// Lowers the backlight of a user who is away, shortly before blanking
+    fn dim(&mut self) {
+        if let Some(power) = &self.power
+            && !self.paused
+        {
+            self.backlight.dim(power.policy.dim_brightness());
         }
     }
 
@@ -808,6 +829,9 @@ impl Tty {
         }
         self.paused = true;
         self.outputs.pause();
+        // The other session gets the screen as the user left it, if logind
+        // still allows it; else coming back restores it
+        self.backlight.restore();
         // Nobody is at this session: it does nothing about being left alone,
         // and does not keep the system from counting as idle
         self.apply_idle_stages(aurora);
@@ -835,6 +859,7 @@ impl Tty {
             return;
         }
         self.paused = false;
+        self.backlight.restore();
         self.restart_frames();
         self.update_outputs(aurora);
         aurora.idle_activity(Instant::now());
@@ -1057,8 +1082,8 @@ fn logind(runtime: &mut Runtime<Tty>, event: Logind) {
             tty.resume(aurora);
             *redraw = true;
         }
-        // The shell locks the screen before sleep
-        Logind::PrepareForSleep(true) => {}
+        // The shell locks the screen before sleep, and holds it back meanwhile
+        Logind::PrepareForSleep(true) => tty.backlight.restore(),
         Logind::PrepareForSleep(false) => {
             tty.woke_up(aurora);
             *redraw = true;

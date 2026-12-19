@@ -424,6 +424,35 @@ does, and the host desktop keeps them.
 If logind is missing or does not know the session, the session runs without
 it.
 
+## Battery warnings
+
+`bin/session/src/battery/` warns with notifications when a battery runs low.
+The session does it because it runs for as long as the session does, also while
+the shell restarts. The greeter runs no session, so it warns about nothing, and
+neither does a nested session, as the host desktop warns already.
+
+It follows UPower's devices through [`fluo-power`](computer.md) and goes by
+their `WarningLevel`, so `UPower.conf` decides what "low" means. UPower also
+takes the critical action when the battery reaches the action level, so Fluo
+only says what will happen, from `GetCriticalAction`.
+
+| What | Warned about |
+| --- | --- |
+| The computer's battery | As `DisplayDevice`, which stands for all of them. When a UPS takes its place there, each battery on its own |
+| Each UPS | Also when it starts discharging |
+| Each peripheral | A device whose `PowerSupply` is false, named by its model |
+
+- Each device is warned about once per level: low, critical and action. A
+  higher level replaces the notification, and critical and action are urgent.
+- The notification is closed when the device charges again or goes away.
+- When there is no notification server yet, or it goes away, the warnings are
+  sent to the next one, except those the user dismissed. No server is started
+  for them by D-Bus activation.
+- The texts are in English: the programs written in Rust have no translations.
+
+`tests/battery.rs` runs the session against a mock UPower and notification
+server.
+
 ## Locking
 
 The shell does the locking, through `ext-session-lock-v1` (`Lock.qml`).

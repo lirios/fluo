@@ -83,6 +83,50 @@ Singleton {
         return percentage + " · " + (charging ? qsTr("%1 until full").arg(time) : qsTr("%1 left").arg(time));
     }
 
+    function profileName(profile: string): string {
+        switch (profile) {
+        case "power-saver":
+            return qsTr("Power saver");
+        case "balanced":
+            return qsTr("Balanced");
+        case "performance":
+            return qsTr("Performance");
+        }
+        return profile;
+    }
+
+    function profileIcon(profile: string): string {
+        switch (profile) {
+        case "power-saver":
+            return MD.Symbols.eco;
+        case "performance":
+            return MD.Symbols.speed;
+        }
+        return MD.Symbols.balance;
+    }
+
+    // The same, short enough for a tile
+    function degradedShortText(reason: string): string {
+        switch (reason) {
+        case "lap-detected":
+            return qsTr("On your lap");
+        case "high-operating-temperature":
+            return qsTr("Too hot");
+        }
+        return qsTr("Reduced");
+    }
+
+    // Why performance is lower than it should be
+    function degradedText(reason: string): string {
+        switch (reason) {
+        case "lap-detected":
+            return qsTr("Performance reduced: the computer is on your lap");
+        case "high-operating-temperature":
+            return qsTr("Performance reduced: the computer is too hot");
+        }
+        return qsTr("Performance is reduced");
+    }
+
     PwObjectTracker {
         objects: [root.sink, root.source]
     }

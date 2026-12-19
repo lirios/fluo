@@ -24,7 +24,7 @@ and QML modules around them.
 | `crates/dialogs/` | Rust library for the dialogs the shell shows for the portal: the private D-Bus service and the portal's side of it. |
 | `crates/accounts/` | Rust library for AccountsService: the user accounts of the system, and changing them. |
 | `crates/polkit/` | Rust library for polkit: whether the program is authorized for an action, and asking the user to authenticate. |
-| `crates/power/` | Rust library that follows systemd-logind and UPower: what the device can do, its power source and lid. |
+| `crates/power/` | Rust library that follows systemd-logind, UPower and the power profiles: what the device can do, its power source, lid and batteries. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `crates/qml-plugin/` | What the QML modules share to be Qt plugins that Cargo builds. |
 | `protocols/` | Wayland protocols private to Fluo. |
@@ -54,7 +54,7 @@ do this already.
 | `Fluo.Services.AccountsService` | The user accounts: see [accounts](accounts.md) |
 | `Fluo.Services.Polkit` | `AuthorizedAction`, a lock for a polkit action: see [polkit](polkit.md) |
 | `Fluo.Services.Brightness` | The backlight devices and their brightness: see [brightness](brightness.md) |
-| `Fluo.Services.Computer` | What the device can do and its power supply: see [computer](computer.md) |
+| `Fluo.Services.Computer` | What the device can do, its power supply, batteries and power profiles: see [computer](computer.md) |
 | `Fluo.Session` | The shell's side of the session: see [the session](session.md#fluosession) |
 | `Fluo.Compositor` | What the compositor asks of the shell: see [the shell link](shell-link.md) |
 

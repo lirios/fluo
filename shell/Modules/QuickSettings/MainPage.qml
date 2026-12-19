@@ -33,6 +33,10 @@ ColumnLayout {
         DoNotDisturbTile {}
 
         MicrophoneTile {}
+
+        PowerProfileTile {
+            onDetailsRequested: root.pageRequested("power-profile")
+        }
     }
 
     MediaControls {

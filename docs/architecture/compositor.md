@@ -139,7 +139,8 @@ and waking from sleep count too.
   `BlockInhibited` and `BlockWeakInhibited`.
 
 While something inhibits, nothing new happens, but a screen that is off stays
-off. Waiting starts over once the last inhibitor is gone.
+off. A screen that is only dimmed gets its brightness back, as it is no longer
+about to blank. Waiting starts over once the last inhibitor is gone.
 
 **`ext-idle-notify-v1`** tells clients that the user has been away, for as long
 as each asks. An inhibitor that appears wakes them, except for the input idle
@@ -155,6 +156,7 @@ compositor's state.
 | The first of blanking and locking, or after 5 minutes when both are off | Sets logind's idle hint, which `ScreenSaver.GetSessionIdleTime` and logind's `IdleAction` read. Input clears it |
 | `idle-lock-delay` | Asks logind to lock the session, and the shell locks. The greeter does not |
 | `idle-blank-delay` | Turns the screen off. Input turns it on again, and reaches whatever has the keyboard or the pointer |
+| Shortly before `idle-blank-delay`, with `idle-dim` | Lowers the backlight to `idle-dim-brightness`: 30 seconds before, or halfway there when blanking comes sooner than in a minute. Input restores it: see [the tty backend](tty-backend.md#backlight) |
 | `idle-suspend-delay`, or `idle-suspend-delay-on-ac` | Suspends |
 
 Suspending also respects `sleep` locks, those of the portal and
@@ -187,6 +189,8 @@ the keys and the lid from logind, which handles them as `logind.conf` says.
 | `power-button-long-press-action` | `nothing`, `suspend`, `hibernate`, `power-off` | `nothing` |
 | `lid-close-action` | `suspend`, `hibernate`, `lock`, `nothing` | `suspend` |
 | `lid-close-action-on-ac` | the same | `suspend` |
+| `idle-dim` | `true`, `false` | `true` |
+| `idle-dim-brightness` | Percent of the maximum brightness, 1 to 100 | `30` |
 | `idle-blank-delay` | Seconds, or 0 for never | `300` |
 | `idle-lock-delay` | Seconds, or 0 for never | `300` |
 | `idle-suspend-delay` | Seconds, or 0 for never | `900` |

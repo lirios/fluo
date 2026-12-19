@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Following logind and UPower, and doing what logind is asked.
+//! Following logind, UPower and the power profiles, and doing what they are
+//! asked.
 
 use std::{sync::Arc, thread};
 
@@ -13,7 +14,11 @@ use fluo_logind::{
 use futures_util::{StreamExt, future::join_all, stream};
 use zbus::{Connection, DBusError, fdo, names::InterfaceName};
 
-use crate::state::{Login1, UPower};
+use crate::{
+    Device, Devices, PowerProfiles, profiles,
+    state::{Login1, UPower},
+    watch_devices, watch_profiles,
+};
 
 const LOGIND_NAME: &str = "org.freedesktop.login1";
 const UPOWER_NAME: &str = "org.freedesktop.UPower";
@@ -30,21 +35,31 @@ pub struct Failure {
 }
 
 /// What changed, as the new state
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Login1(Login1),
     UPower(UPower),
+    /// The devices with a battery, of the computer and around it
+    Batteries(Vec<Device>),
+    PowerProfiles(PowerProfiles),
     Failed(Failure),
+    /// A power profile that could not be chosen
+    ProfileFailed {
+        /// The D-Bus name of the error
+        name: String,
+        message: String,
+    },
 }
 
 enum Command {
     Refresh,
     Trigger(Action),
+    SetProfile(String),
 }
 
 type Sink = dyn Fn(Event) -> bool + Send + Sync;
 
-/// Follows logind and UPower until it is dropped
+/// Follows logind, UPower and the power profiles until it is dropped
 pub struct Service {
     commands: Sender<Command>,
 }
@@ -106,6 +121,15 @@ impl Service {
     pub fn trigger(&self, action: Action) -> bool {
         self.commands.try_send(Command::Trigger(action)).is_ok()
     }
+
+    /// Asks for a power profile to be the active one. The change, or a
+    /// failure, comes as an event. Returns false when the service is not
+    /// running.
+    pub fn set_power_profile(&self, profile: impl Into<String>) -> bool {
+        self.commands
+            .try_send(Command::SetProfile(profile.into()))
+            .is_ok()
+    }
 }
 
 enum Input {
@@ -113,6 +137,8 @@ enum Input {
     Closed,
     Owner(fdo::NameOwnerChanged),
     Properties(fdo::PropertiesChanged),
+    Devices(Devices),
+    Profiles(PowerProfiles),
 }
 
 struct Worker {
@@ -122,6 +148,8 @@ struct Worker {
     sink: Arc<Sink>,
     login1: Login1,
     upower: UPower,
+    batteries: Vec<Device>,
+    profiles: PowerProfiles,
     /// Whether the sink still wants events
     listening: bool,
 }
@@ -142,6 +170,15 @@ async fn run(
         .receive_name_owner_changed()
         .await?;
     let changes = properties.receive_properties_changed().await?;
+    // Without one of these the rest still works
+    let devices = watch_devices(&connection)
+        .await
+        .inspect_err(|error| eprintln!("fluo-power: cannot follow the batteries: {error}"))
+        .ok();
+    let profiles = watch_profiles(&connection)
+        .await
+        .inspect_err(|error| eprintln!("fluo-power: cannot follow the power profiles: {error}"))
+        .ok();
 
     let mut worker = Worker {
         connection,
@@ -150,6 +187,8 @@ async fn run(
         sink,
         login1: Login1::default(),
         upower: UPower::default(),
+        batteries: Vec::new(),
+        profiles: PowerProfiles::default(),
         listening: true,
     };
     worker.refresh().await;
@@ -162,6 +201,12 @@ async fn run(
         owners.map(Input::Owner).boxed_local(),
         changes.map(Input::Properties).boxed_local(),
     ]);
+    if let Some(devices) = devices {
+        inputs.push(devices.map(Input::Devices).boxed_local());
+    }
+    if let Some(profiles) = profiles {
+        inputs.push(profiles.map(Input::Profiles).boxed_local());
+    }
     while let Some(input) = inputs.next().await {
         match input {
             Input::Closed => break,
@@ -169,6 +214,9 @@ async fn run(
             Input::Command(Command::Trigger(action)) => worker.trigger(action),
             Input::Owner(signal) => worker.owner_changed(signal).await,
             Input::Properties(signal) => worker.properties_changed(signal).await,
+            Input::Command(Command::SetProfile(profile)) => worker.set_profile(profile),
+            Input::Devices(devices) => worker.set_batteries(devices),
+            Input::Profiles(profiles) => worker.set_profiles(profiles),
         }
         if !worker.listening {
             break;
@@ -269,6 +317,46 @@ impl Worker {
                 "fluo-power action",
             )
             .detach();
+    }
+
+    /// Does not wait for the change, which the service reports
+    fn set_profile(&mut self, profile: String) {
+        if !self.profiles.available {
+            self.emit(Event::ProfileFailed {
+                name: SERVICE_UNKNOWN.into(),
+                message: "no power profiles service is available".into(),
+            });
+            return;
+        }
+        let connection = self.connection.clone();
+        let sink = self.sink.clone();
+        self.connection
+            .executor()
+            .spawn(
+                async move {
+                    if let Err(error) = profiles::set_active(&connection, &profile).await {
+                        let (name, message) = describe(&error);
+                        sink(Event::ProfileFailed { name, message });
+                    }
+                },
+                "fluo-power profile",
+            )
+            .detach();
+    }
+
+    fn set_batteries(&mut self, devices: Devices) {
+        let batteries: Vec<Device> = devices.batteries().cloned().collect();
+        if batteries != self.batteries {
+            self.batteries = batteries.clone();
+            self.emit(Event::Batteries(batteries));
+        }
+    }
+
+    fn set_profiles(&mut self, profiles: PowerProfiles) {
+        if profiles != self.profiles {
+            self.profiles = profiles.clone();
+            self.emit(Event::PowerProfiles(profiles));
+        }
     }
 
     fn set_login1(&mut self, state: Login1) {

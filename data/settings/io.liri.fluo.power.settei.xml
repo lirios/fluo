@@ -59,6 +59,23 @@
         Possible values are "suspend", "hibernate", "lock" or "nothing".
       </description>
     </key>
+    <key name="idle-dim" type="bool">
+      <default>true</default>
+      <summary>Dim the Screen When Idle</summary>
+      <description>
+        Whether the backlight is lowered for a while before the screen is
+        turned off. Input restores it.
+      </description>
+    </key>
+    <key name="idle-dim-brightness" type="uint">
+      <default>30</default>
+      <summary>Brightness of a Dimmed Screen</summary>
+      <description>
+        Percentage of the maximum brightness that the screen is dimmed to. A
+        screen that is darker already is left as it is.
+      </description>
+      <range min="1" max="100"/>
+    </key>
     <key name="idle-blank-delay" type="uint">
       <default>300</default>
       <summary>Blank the Screen When Idle</summary>

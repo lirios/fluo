@@ -120,6 +120,13 @@ impl<K: Clone + PartialEq> Tracker<K> {
         woken
     }
 
+    /// Whether what waits for `key` was due, and still is
+    pub(crate) fn is_idle(&self, key: &K) -> bool {
+        self.watches
+            .iter()
+            .any(|watch| watch.key == *key && watch.idle)
+    }
+
     /// Makes a watch that was due wait some more
     pub(crate) fn retry(&mut self, key: &K, wait: Duration, now: Instant) {
         for watch in self.watches.iter_mut().filter(|watch| watch.key == *key) {
@@ -180,6 +187,8 @@ impl<K: Clone + PartialEq> Tracker<K> {
 pub(crate) enum Stage {
     /// Tell logind that the session is idle
     Hint,
+    /// Lower the backlight, as a warning that the screen is about to blank
+    Dim,
     /// Turn the screen off
     Blank,
     Lock,
@@ -235,10 +244,17 @@ impl Aurora {
                 .inhibitors
                 .iter()
                 .any(|surface| self.is_shown(surface));
-        // The screen does not come back on by itself, and stays locked
-        let woken = self.idle.tracker.set_inhibited(inhibited, now, |watched| {
-            matches!(watched, Watched::Client(_))
-        });
+        // The screen does not come back on by itself, and stays locked. A dimmed
+        // one is only about to blank, which is now held back.
+        let blanked = self.idle.tracker.is_idle(&Watched::Stage(Stage::Blank));
+        let woken = self
+            .idle
+            .tracker
+            .set_inhibited(inhibited, now, |watched| match watched {
+                Watched::Client(_) => true,
+                Watched::Stage(Stage::Dim) => !blanked,
+                Watched::Stage(_) => false,
+            });
         for watched in woken {
             self.tell_idle(watched, false);
         }

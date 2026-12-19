@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod autostart;
+mod battery;
 mod compositor;
 mod cookies;
 mod environment;

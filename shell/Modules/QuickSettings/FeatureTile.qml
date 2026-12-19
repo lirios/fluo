@@ -67,6 +67,8 @@ T.AbstractButton {
                 typescale: MD.Tokens.typescale.labelLarge
                 text: control.text
                 color: control.contentColor
+                // Labels wrap by default, and the tile has no room for it
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 Accessible.ignored: true
             }
@@ -77,6 +79,8 @@ T.AbstractButton {
                 text: control.supportingText
                 textFormat: Text.PlainText
                 color: control.contentColor
+                // Labels wrap by default, and the tile has no room for it
+                wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 Accessible.ignored: true
             }
@@ -89,6 +93,8 @@ T.AbstractButton {
             text: qsTr("%1 details").arg(control.text)
             icon.name: MD.Symbols.chevronRight
             visible: control.hasDetails
+            // Narrower than its touch target, to leave room for the labels
+            Layout.preferredWidth: MD.Tokens.measurement.space500
             onClicked: control.detailsRequested()
         }
     }

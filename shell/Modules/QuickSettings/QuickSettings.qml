@@ -55,6 +55,8 @@ StatusPopup {
                     return audioPage;
                 case "power":
                     return powerPage;
+                case "power-profile":
+                    return powerProfilePage;
                 }
                 return null;
             }
@@ -81,6 +83,14 @@ StatusPopup {
         id: audioPage
 
         AudioPage {
+            onBack: popup.page = ""
+        }
+    }
+
+    Component {
+        id: powerProfilePage
+
+        PowerProfilePage {
             onBack: popup.page = ""
         }
     }
