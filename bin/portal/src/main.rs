@@ -76,7 +76,9 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
         .at(PATH, app_chooser::AppChooser::new(shell.clone()))
         .await?;
     server.at(PATH, usb::Usb::new(shell.clone())).await?;
-    server.at(PATH, account::Account::new(shell)).await?;
+    server
+        .at(PATH, account::Account::new(shell.clone()))
+        .await?;
     server
         .at(PATH, background::Background::new(app_states.clone()))
         .await?;
@@ -89,7 +91,7 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     let (settings, changes) = settings::Settings::load();
     server.at(PATH, settings).await?;
-    server.at(PATH, wallpaper::Wallpaper::load()).await?;
+    server.at(PATH, wallpaper::Wallpaper::load(shell)).await?;
     let (lockdown, locked) = lockdown::Lockdown::load();
     server.at(PATH, lockdown).await?;
     tokio::spawn(background::follow(connection.clone(), app_states));

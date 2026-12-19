@@ -934,6 +934,57 @@ async fn shares_the_user_details_when_allowed() {
     assert!(results.is_empty());
 }
 
+/// Asks for a preview of `uri` as the wallpaper
+fn preview(
+    connection: &Connection,
+    token: &str,
+    uri: &'static str,
+) -> tokio::task::JoinHandle<zbus::Result<u32>> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let options = HashMap::from([("show-preview", Value::from(true))]);
+        let body = (handle, APP, "", uri, options);
+        call(&connection, WALLPAPER, "SetWallpaperURI", &body).await
+    })
+}
+
+async fn picture(connection: &Connection) -> OwnedValue {
+    let key = ("io.liri.fluo.background", "picture-url");
+    call(connection, SETTINGS, "Read", &key).await.unwrap()
+}
+
+#[tokio::test]
+async fn sets_a_previewed_wallpaper_only_when_accepted() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+    let uri = "file:///home/user/Pictures/sea.jpg";
+
+    let pending = preview(&connection, "refused", uri);
+    let (ticket, request) = shown(&events).await;
+    assert_eq!(request.kind, "wallpaper");
+    assert_eq!(request.app_id, APP);
+    assert_eq!(request.image, uri);
+    service.deny(ticket);
+    assert_eq!(pending.await.unwrap().unwrap(), 1);
+    assert_eq!(*picture(&connection).await, Value::from(""));
+
+    // Nothing is fetched from the network to show it
+    let pending = preview(&connection, "remote", "https://example.org/sea.jpg");
+    assert_eq!(pending.await.unwrap().unwrap(), 2);
+    assert!(events.is_empty());
+
+    let pending = preview(&connection, "accepted", uri);
+    let (ticket, _) = shown(&events).await;
+    service.grant(ticket, &[]);
+    assert_eq!(pending.await.unwrap().unwrap(), 0);
+    assert_eq!(*picture(&connection).await, Value::from(uri));
+}
+
 #[tokio::test]
 async fn takes_the_user_from_the_password_database_without_accountsservice() {
     let Some(mut fixture) = Fixture::new() else {

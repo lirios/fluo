@@ -183,6 +183,10 @@ PortalDialog {
                 dialog.title = qsTr("Share your details?");
                 dialog.text = qsTr("%1 wants to know your name and picture.").arg(app);
                 break;
+            case "wallpaper":
+                dialog.title = qsTr("Change the wallpaper?");
+                dialog.text = qsTr("%1 wants to use this picture as the wallpaper.").arg(app);
+                break;
             case "usb":
                 dialog.title = qsTr("Allow access to USB devices?");
                 dialog.text = qsTr("%1 wants to use these devices.").arg(app);
@@ -194,6 +198,10 @@ PortalDialog {
             dialog.body = body;
             dialog.denyLabel = denyLabel;
             dialog.grantLabel = grantLabel;
+            if (kind === "wallpaper") {
+                dialog.denyLabel = qsTr("Cancel");
+                dialog.grantLabel = qsTr("Set wallpaper");
+            }
             dialog.iconSource = icon ? Quickshell.iconPath(icon, true) : "";
             dialog.selection = choices.map(choice => choice.selected);
             dialog.choices = choices;

@@ -80,6 +80,8 @@ impl Choice {
 pub const ACCOUNT: &str = "account";
 /// The `kind` of a request for USB devices: its choices are the devices
 pub const USB: &str = "usb";
+/// The `kind` of a request to change the wallpaper: its image is the new one
+pub const WALLPAPER: &str = "wallpaper";
 
 /// A question with an allow and a deny answer. Every text may come from an
 /// application: it must be shown as plain text.
@@ -90,7 +92,7 @@ pub const USB: &str = "usb";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AccessRequest {
     pub app_id: String,
-    /// Empty, or one of [`ACCOUNT`] and [`USB`]
+    /// Empty, or one of [`ACCOUNT`], [`USB`] and [`WALLPAPER`]
     pub kind: String,
     /// What a question with a kind is about, or empty
     pub subject: String,

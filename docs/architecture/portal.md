@@ -12,7 +12,8 @@ but shares no code with it. It is written from the
 `org.freedesktop.impl.portal.*` specifications.
 
 It implements the portals that need no user interface, and the ones whose
-dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser` and `Usb`.
+dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser` and `Usb`, and the preview of
+`Wallpaper`.
 xdg-desktop-portal takes the others from another backend.
 
 ## Starting
@@ -101,7 +102,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
 | `Usb` | 1 | A dialog of the shell's |
-| `Wallpaper` | | Settei |
+| `Wallpaper` | | Settei, and a dialog of the shell's for previews |
 
 ### Access
 
@@ -300,9 +301,11 @@ devices.
 `io.liri.fluo.background`, and sets `mode` to `wallpaper`. The lock screen
 draws the same background, so `set-on` makes no difference.
 
-**Previews:** a preview is a dialog. When `show-preview` is true the response
-is 2, and nothing changes. xdg-desktop-portal takes the preview as the user's
-consent, so the picture is never applied unseen.
+**Previews:** when `show-preview` is true, a dialog shows the picture, and it
+is applied only when the user agrees. xdg-desktop-portal takes the preview as
+the user's consent, so a picture is never applied unseen: without a shell the
+response is 2. So it is for a URI that is not `file:`, as the shell fetches
+nothing from the network.
 
 ## Dialogs from the shell
 
@@ -335,6 +338,7 @@ so that they are translated:
 | empty | The title, subtitle and body of the Access portal |
 | `account` | The user's name as `subject`, their picture as `image`, and the reason as `body` |
 | `usb` | The devices, as yes or no choices |
+| `wallpaper` | The new picture as `image` |
 
 The calls that show a dialog return once the user answered. `response` is that
 of the portal specification: 0 allowed, 1 refused or dismissed, 2 ended
@@ -471,8 +475,7 @@ tested without a session is the dialogs themselves.
 
 ## Current limits
 
-- **Dialogs:** the interfaces above, and Wallpaper previews, wait for the
-  shell. `Access` and `AppChooser` need the shell to run.
+- **Dialogs:** the interfaces that show one need the shell to run.
 - **The dialogs** go on the first screen only, and not on the lock screen: they
   wait under it.
 - **`AppChooser`** returns no activation token, so the chosen application may
