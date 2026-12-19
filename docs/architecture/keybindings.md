@@ -64,6 +64,8 @@ applications.
 | `switch-windows`, `switch-windows-backward`, `close`, `toggle-maximized`, `toggle-fullscreen`, `maximize`, `unmaximize`, `minimize`, `tile-left`, `tile-right`, `restore-shortcuts` | The compositor |
 | `main-menu`, `lock-screen`, `power-off`, `volume-mute`, `volume-up`, `volume-down`, `media-play`, `media-previous`, `media-next` | The shell |
 
+The volume and brightness keys show the [on-screen display](osd.md).
+
 To add one, list it in `BINDINGS` in `keybindings.rs`, with what acts on it.
 
 - **The shell's shortcuts** are not grabbed while no shell is bound, so that
@@ -116,4 +118,3 @@ These are not settings, so that they cannot be lost:
   layout when there is one.
 - **No shortcuts of applications**: the GlobalShortcuts portal is not
   implemented.
-- **No volume indicator** on screen.

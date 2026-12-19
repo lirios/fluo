@@ -8,8 +8,8 @@ SPDX-License-Identifier: CC0-1.0
 `fluo_shell_v1` (`protocols/fluo-shell-v1.xml`) is a private Wayland protocol
 between the compositor and the shell. The compositor uses it to ask the shell
 for the user interface that only the shell has. It shows the power choices
-when the power button is interactive, and it acts on the keyboard shortcuts
-that are its own.
+when the power button is interactive, it acts on the keyboard shortcuts that
+are its own, and it shows what the compositor changed by itself.
 
 It is private to Fluo: the compositor and the shell are always installed
 together, so it has no version history to keep.
@@ -48,6 +48,7 @@ again, the compositor asks the latest.
 | `power_menu(serial)` | compositor | Show the power choices. Not sent while the session is locked |
 | `power_menu_shown(serial)` | shell | They are shown |
 | `shortcut(name, state, time)` | compositor | The keys of a shortcut of the shell were pressed or released |
+| `brightness(percent)` | compositor | A brightness key set the screen to this. Not sent while the session is locked |
 | `destroy` | shell | The compositor goes back to what it does without a shell |
 
 Every question has a serial that the shell answers, and the compositor does not
@@ -61,6 +62,13 @@ of the settings, such as `lock-screen` (see [keybindings](keybindings.md)). A
 press is not sent while the session is locked, and a release always follows its
 press. While no shell is bound, the compositor leaves these keys to
 applications. A shell that hangs gets them late.
+
+## Brightness
+
+The brightness keys are the compositor's, so that they work without a shell.
+`brightness` only tells the shell what to show on the
+[on-screen display](osd.md). It carries the value that was asked for, because
+logind does not answer and sysfs may not show it yet.
 
 ## The power button
 
@@ -85,8 +93,8 @@ confirmation before restarting, shutting down and logging out.
   stalls the compositor, and calls back from that thread.
 - **`imports/compositor`** is the QML module `Fluo.Compositor`, with the
   singleton `Compositor`: `available` says whether the link is there, and
-  `shortcut(name, pressed, time)` and `powerMenuRequested()` are emitted on
-  Qt's thread. It answers
+  `shortcut(name, pressed, time)`, `brightnessKeyPressed(value)` and
+  `powerMenuRequested()` are emitted on Qt's thread. It answers
   `power_menu_shown` only after the signal was emitted, so that an answer also
   says that the user interface is not stuck.
 - **`shell/Modules/Power/PowerMenuDialog.qml`** shows the choices, and hands
@@ -104,6 +112,8 @@ confirmation before restarting, shutting down and logging out.
   away, a shell that came back. One test connects with the real
   `fluo-shell-client`. `tests/shortcuts.rs` there has the shortcuts, from the
   key to the event.
+  The brightness event is in the former, and what the backlight asked for in
+  `bin/compositor/src/backlight.rs`.
 - `fluo-shell-client` against a compositor of its own: asking, answering,
   shortcuts, no
   link offered, the thread ending, and which descriptors it takes.

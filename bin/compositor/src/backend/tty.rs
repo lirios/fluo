@@ -620,7 +620,11 @@ impl Tty {
                     self.lid_closed_request(self.docked, self.lid_added);
                 }
             }
-            BackendRequest::Brightness(step) => self.backlight.step(step),
+            BackendRequest::Brightness(step) => {
+                if let Some(percent) = self.backlight.step(step) {
+                    aurora.send_brightness(percent);
+                }
+            }
             BackendRequest::Idle { stage, idle } => self.idle_stage(aurora, stage, idle),
         }
     }

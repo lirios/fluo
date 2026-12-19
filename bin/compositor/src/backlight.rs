@@ -64,11 +64,10 @@ impl Backlight {
         }
     }
 
-    /// A brightness key
-    pub(crate) fn step(&mut self, step: Step) {
-        let Some(mut device) = self.device.as_deref().and_then(|name| self.read(name)) else {
-            return;
-        };
+    /// A brightness key. Returns the brightness asked for, in percent of the
+    /// maximum, or nothing without a backlight.
+    pub(crate) fn step(&mut self, step: Step) -> Option<u32> {
+        let mut device = self.device.as_deref().and_then(|name| self.read(name))?;
         // The brightness is the user's from now on. Restoring it may not have
         // reached sysfs yet.
         if let Some(dimmed) = self.dimmed.take()
@@ -78,7 +77,9 @@ impl Backlight {
         {
             device.current = dimmed.before;
         }
-        self.write(&device.name, device.step(step));
+        device.current = device.step(step);
+        self.write(&device.name, device.current);
+        Some((device.normalized() * 100.0).round() as u32)
     }
 
     /// Lowers the brightness to `percent` of the maximum, unless it is as low
@@ -236,6 +237,14 @@ mod tests {
     }
 
     #[test]
+    fn a_key_says_what_it_asked_for() {
+        // Whether or not sysfs shows it yet
+        let (_dir, mut backlight, writes) = panel(160, true);
+        assert_eq!(backlight.step(Step::Up), Some(85));
+        assert_eq!(*writes.borrow(), [170]);
+    }
+
+    #[test]
     fn going_away_restores() {
         let (dir, mut backlight, _writes) = panel(160, false);
         backlight.dim(30);
@@ -249,7 +258,7 @@ mod tests {
         let mut backlight = Backlight::new(dir.path(), Some(Box::new(|_, _| panic!())));
         backlight.choose(Some("eDP-1"));
         backlight.dim(30);
-        backlight.step(Step::Up);
+        assert_eq!(backlight.step(Step::Up), None);
         backlight.restore();
     }
 }

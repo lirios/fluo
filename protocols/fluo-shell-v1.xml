@@ -17,7 +17,8 @@ SPDX-License-Identifier: CC0-1.0
     can bind it. It lets the compositor ask the shell for the user interface
     that only the shell has, such as the power choices that the power button
     shows. It also tells the shell about the keyboard shortcuts that are
-    the shell's to act on.
+    the shell's to act on, and about the changes that it made by itself and
+    that the shell shows, such as the brightness.
 
     Every question has a serial that the shell answers. The compositor does
     not wait for ever for the shell to answer: a shell that does not, because
@@ -70,6 +71,19 @@ SPDX-License-Identifier: CC0-1.0
       <arg name="state" type="uint" enum="key_state"/>
       <arg name="time" type="uint" summary="timestamp with millisecond
         granularity"/>
+    </event>
+
+    <event name="brightness">
+      <description summary="a brightness key changed the brightness">
+        The compositor changed the brightness of the screen for a brightness
+        key, so that the shell can show it. It is not a question: there is
+        nothing to answer. The value is the one asked for, which the backlight
+        may not report yet.
+
+        It is not sent while the session is locked.
+      </description>
+      <arg name="percent" type="uint" summary="the new brightness, from 0 to
+        100 percent of the maximum"/>
     </event>
 
     <request name="power_menu_shown">

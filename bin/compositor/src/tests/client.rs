@@ -104,6 +104,8 @@ pub(super) struct Recorded {
     pub(super) power_menus: Vec<u32>,
     /// The shortcuts the shell was told about, and whether each was pressed
     pub(super) shortcuts: Vec<(String, bool)>,
+    /// The brightness the shell was told about, in percent
+    pub(super) brightness: Vec<u32>,
     /// What the idle notifications told, by the number given to each
     pub(super) idle: Vec<(usize, bool)>,
     /// Whether the shortcuts inhibitor was told to be active, each time
@@ -420,6 +422,7 @@ impl Dispatch<FluoShellV1, ()> for Recorded {
     ) {
         match event {
             fluo_shell_v1::Event::PowerMenu { serial } => state.power_menus.push(serial),
+            fluo_shell_v1::Event::Brightness { percent } => state.brightness.push(percent),
             fluo_shell_v1::Event::Shortcut {
                 name,
                 state: key_state,

@@ -71,6 +71,18 @@ impl Aurora {
         true
     }
 
+    /// Tells the shell that a brightness key set the screen to `percent` of
+    /// its maximum, for it to show. Not while locked, as nothing of the shell
+    /// but the lock screen is visible then.
+    pub(crate) fn send_brightness(&mut self, percent: u32) {
+        if self.is_locked() {
+            return;
+        }
+        if let Some(link) = self.shell_link.current() {
+            link.brightness(percent);
+        }
+    }
+
     /// Whether the shell has not yet said that it showed the power menu of
     /// this serial
     pub(crate) fn power_menu_pending(&self, serial: u32) -> bool {

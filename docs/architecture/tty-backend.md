@@ -202,7 +202,8 @@ of its range, and never to 0, which turns some panels off. `fluo-backlight`
 (`crates/backlight/`) picks the device of the screen's connector, or else the
 first by kind (firmware, platform, raw), reads its current value again, and
 writes the new one through logind's `SetBrightness`, with `fluo-logind`. That
-needs no root and no udev rule. Without a backlight, the keys do nothing.
+needs no root and no udev rule. Without a backlight, the keys do nothing. The
+shell shows the new value on the [on-screen display](osd.md).
 
 **Dimming** a user who is [away](compositor.md#idling) is in
 `bin/compositor/src/backlight.rs` too. A screen that is darker than the target
@@ -233,8 +234,6 @@ the restored value, whether or not sysfs shows it yet.
   libinput is suspended then.
 - **No EDID.** Outputs have no make, model or serial number.
 - **No scale, rotation or color management.**
-- **No on-screen display** for brightness. The shell is not told when the
-  compositor changed it.
 - **No GPU hotplug**, such as a dock with a GPU.
 - **Not run on hardware yet.** The pieces are tested without a GPU: backend
   selection, choosing the screen and mode, decoding logind's signals, the

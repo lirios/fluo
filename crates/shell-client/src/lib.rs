@@ -51,6 +51,8 @@ pub enum Event {
         pressed: bool,
         time: u32,
     },
+    /// A brightness key set the screen to this much of its maximum
+    Brightness { percent: u32 },
 }
 
 #[derive(Debug)]
@@ -209,6 +211,7 @@ impl<F: FnMut(Event) -> bool> Dispatch<FluoShellV1, ()> for State<F> {
                 pressed: key_state == WEnum::Value(KeyState::Pressed),
                 time,
             },
+            fluo_shell_v1::Event::Brightness { percent } => Event::Brightness { percent },
             _ => return,
         };
         // What came with the one that said no is not heard either
@@ -320,6 +323,7 @@ mod tests {
                                 };
                                 link.shortcut(name.clone(), state, *time);
                             }
+                            Event::Brightness { percent } => link.brightness(*percent),
                         }
                     }
                     asked = true;
@@ -375,6 +379,17 @@ mod tests {
 
         assert_eq!(wait_for(&heard), shortcut(true, 10));
         assert_eq!(wait_for(&heard), shortcut(false, 20));
+    }
+
+    #[test]
+    fn the_shell_hears_of_the_brightness() {
+        let (server, client) = UnixStream::pair().unwrap();
+        let asks = vec![Event::Brightness { percent: 40 }];
+        let (_shown, _stop) = serve(server, true, asks);
+        let (events, heard) = mpsc::channel();
+        let _link = Link::connect(client, move |event| events.send(event).is_ok()).unwrap();
+
+        assert_eq!(wait_for(&heard), Event::Brightness { percent: 40 });
     }
 
     #[test]

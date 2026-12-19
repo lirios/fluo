@@ -330,6 +330,19 @@ fn the_shell_is_asked_to_show_the_power_menu_until_it_says_so() {
 }
 
 #[test]
+fn the_shell_hears_of_the_brightness_unless_locked() {
+    let mut harness = Harness::shell();
+    harness.aurora.send_brightness(40);
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.brightness, [40]);
+
+    let (_lock, _surface, _role) = lock(&mut harness);
+    harness.aurora.send_brightness(45);
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.brightness, [40]);
+}
+
+#[test]
 fn nobody_shows_the_power_menu_on_the_lock_screen_or_without_a_shell() {
     // Applications do not get the link, so nothing is there to ask
     let mut harness = Harness::new();

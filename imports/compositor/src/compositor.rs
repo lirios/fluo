@@ -41,6 +41,11 @@ pub mod qobject {
         /// settings, such as `lock-screen`, and `time` is in milliseconds.
         #[qsignal]
         fn shortcut(self: Pin<&mut Compositor>, name: QString, pressed: bool, time: u32);
+
+        /// A brightness key set the screen to `value`, from 0 to 1.
+        #[qsignal]
+        #[cxx_name = "brightnessKeyPressed"]
+        fn brightness_key_pressed(self: Pin<&mut Compositor>, value: f64);
     }
 
     impl cxx_qt::Initialize for Compositor {}
@@ -79,6 +84,9 @@ impl cxx_qt::Initialize for qobject::Compositor {
                     } => compositor
                         .as_mut()
                         .shortcut(QString::from(&name), pressed, time),
+                    Event::Brightness { percent } => compositor
+                        .as_mut()
+                        .brightness_key_pressed(f64::from(percent) / 100.0),
                 })
                 .is_ok()
         });
