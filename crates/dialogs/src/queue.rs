@@ -25,7 +25,7 @@ pub(crate) struct Caller {
 pub(crate) enum Verdict<'a> {
     /// Allowed access, with a value for each of its choices, in their order
     Allow(&'a [String]),
-    /// Picked an application
+    /// Picked an application, or the name of a launcher
     Choose(&'a str),
     /// Refused, or dismissed the dialog
     Refuse,
@@ -81,6 +81,7 @@ impl Queue {
             return answer;
         }
         match &mut request {
+            Request::Launcher(_) => {}
             Request::Access(access) => {
                 for choice in &mut access.choices {
                     choice.selected = choice.pick(None);
@@ -131,6 +132,13 @@ impl Queue {
                     // already, so the request cannot wait for another answer
                     (ENDED, Vec::new())
                 }
+            }
+            (Request::Launcher(launcher), Verdict::Choose(name)) => {
+                let name = match name.trim() {
+                    name if launcher.editable_name && !name.is_empty() => name,
+                    _ => &launcher.name,
+                };
+                (GRANTED, vec![("name".to_owned(), name.to_owned())])
             }
             _ => return,
         };
@@ -199,6 +207,7 @@ impl Queue {
             self.emit(match pending.request.clone() {
                 Request::Access(request) => Event::Access { ticket, request },
                 Request::AppChooser(request) => Event::AppChooser { ticket, request },
+                Request::Launcher(request) => Event::Launcher { ticket, request },
             });
         }
     }
@@ -217,7 +226,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::{AccessRequest, AppChooserRequest, Choice};
+    use crate::{AccessRequest, AppChooserRequest, Choice, LauncherRequest};
 
     fn queue() -> (Queue, mpsc::Receiver<Event>) {
         let (sender, events) = mpsc::channel();
@@ -244,6 +253,33 @@ mod tests {
         match events.try_recv().unwrap() {
             Event::Access { ticket, request } => (ticket, request.title),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn names_a_launcher_as_far_as_it_may_be_renamed() {
+        let (mut queue, events) = queue();
+        for (editable_name, typed, name) in [
+            (true, " Mail ", "Mail"),
+            (true, "  ", "Proposed"),
+            (false, "Mail", "Proposed"),
+        ] {
+            let answer = queue.push(
+                caller(1),
+                LauncherRequest {
+                    name: "Proposed".into(),
+                    editable_name,
+                    ..LauncherRequest::default()
+                },
+            );
+            let Event::Launcher { ticket, .. } = events.try_recv().unwrap() else {
+                panic!("not a launcher");
+            };
+            queue.answer(ticket, Verdict::Choose(typed));
+            assert_eq!(
+                answer.try_recv().unwrap(),
+                (GRANTED, vec![("name".into(), name.into())])
+            );
         }
     }
 

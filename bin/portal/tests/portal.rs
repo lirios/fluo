@@ -15,7 +15,7 @@ use std::{
 };
 
 use common::*;
-use fluo_dialogs::{AccessRequest, AppChooserRequest, Event, Service};
+use fluo_dialogs::{AccessRequest, AppChooserRequest, Event, LauncherRequest, Service};
 use futures_util::StreamExt;
 use zbus::{
     Connection, Proxy, fdo, interface,
@@ -28,6 +28,7 @@ const ACCESS: &str = "org.freedesktop.impl.portal.Access";
 const ACCOUNT: &str = "org.freedesktop.impl.portal.Account";
 const APP_CHOOSER: &str = "org.freedesktop.impl.portal.AppChooser";
 const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
+const DYNAMIC_LAUNCHER: &str = "org.freedesktop.impl.portal.DynamicLauncher";
 const EMAIL: &str = "org.freedesktop.impl.portal.Email";
 const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
 const LOCKDOWN: &str = "org.freedesktop.impl.portal.Lockdown";
@@ -101,6 +102,7 @@ async fn exports_only_the_interfaces_it_implements() {
         ACCOUNT,
         APP_CHOOSER,
         BACKGROUND,
+        DYNAMIC_LAUNCHER,
         EMAIL,
         INHIBIT,
         LOCKDOWN,
@@ -1025,6 +1027,84 @@ async fn asks_before_an_application_runs_in_the_background() {
     }
 }
 
+/// A serialized `GBytesIcon`
+fn bytes_icon(bytes: &[u8]) -> Value<'static> {
+    let inner = Value::from(bytes.to_vec());
+    Value::from(Structure::from(("bytes", inner)))
+}
+
+/// Calls PrepareInstall, which answers once the user did
+fn prepare_install(
+    connection: &Connection,
+    token: &str,
+    options: HashMap<&'static str, Value<'static>>,
+) -> tokio::task::JoinHandle<Response> {
+    let connection = connection.clone();
+    let handle = handle(token);
+    tokio::spawn(async move {
+        let icon = bytes_icon(b"\x89PNG\r\n\x1a\nimage");
+        let body = (handle, APP, "", "Mail", icon, options);
+        call(&connection, DYNAMIC_LAUNCHER, "PrepareInstall", &body).await
+    })
+}
+
+async fn launcher_shown(events: &async_channel::Receiver<Event>) -> (u32, LauncherRequest) {
+    match next_event(events).await {
+        Event::Launcher { ticket, request } => (ticket, request),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn asks_before_installing_a_launcher() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+    let (service, events) = shell(&fixture).await;
+
+    let options = HashMap::from([
+        ("launcher_type", Value::from(2u32)),
+        ("target", Value::from("https://mail.example.org/")),
+    ]);
+    let pending = prepare_install(&connection, "installed", options);
+    let (ticket, request) = launcher_shown(&events).await;
+    assert_eq!(request.app_id, APP);
+    assert_eq!(request.name, "Mail");
+    assert_eq!(request.address, "https://mail.example.org/");
+    assert!(request.editable_name);
+    let icon = std::path::PathBuf::from(request.icon.strip_prefix("file://").unwrap());
+    assert!(icon.starts_with(fixture.path("run")));
+    assert_eq!(fs::read(&icon).unwrap(), b"\x89PNG\r\n\x1a\nimage");
+    service.choose(ticket, "Post");
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 0);
+    assert_eq!(*results["name"], Value::from("Post"));
+    // The serialized icon, in a variant of its own
+    let Value::Value(returned) = &*results["icon"] else {
+        panic!("{:?}", results["icon"]);
+    };
+    assert_eq!(**returned, bytes_icon(b"\x89PNG\r\n\x1a\nimage"));
+    assert!(!icon.exists(), "the copy is gone with the dialog");
+
+    let options = HashMap::from([("editable_name", Value::from(false))]);
+    let pending = prepare_install(&connection, "refused", options);
+    let (ticket, request) = launcher_shown(&events).await;
+    assert!(!request.editable_name);
+    assert_eq!(request.address, "");
+    service.deny(ticket);
+    let (answer, results) = response(pending).await;
+    assert_eq!(answer, 1);
+    assert!(results.is_empty());
+
+    let body = (APP, Options::new());
+    let token: u32 = call(&connection, DYNAMIC_LAUNCHER, "RequestInstallToken", &body)
+        .await
+        .unwrap();
+    assert_eq!(token, 2);
+}
+
 #[tokio::test]
 async fn takes_the_user_from_the_password_database_without_accountsservice() {
     let Some(mut fixture) = Fixture::new() else {
@@ -1325,6 +1405,12 @@ async fn refuses_every_call_from_other_programs() {
 
     let account = (&request, APP, "", &none);
     refused(c, called, ACCOUNT, "GetUserInformation", &account).await;
+
+    let icon = Value::from("icon");
+    let prepare = (&request, APP, "", "Name", &icon, &none);
+    refused(c, called, DYNAMIC_LAUNCHER, "PrepareInstall", &prepare).await;
+    let token = (APP, &none);
+    refused(c, called, DYNAMIC_LAUNCHER, "RequestInstallToken", &token).await;
 
     // Nothing is left out: every method the backend exports was tried
     let xml = fdo::IntrospectableProxy::builder(c)

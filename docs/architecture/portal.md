@@ -13,7 +13,8 @@ but shares no code with it. It is written from the
 
 It implements the portals that need no user interface, and the ones whose
 dialogs the shell shows, which so far are `Access`, `Account`, `AppChooser`,
-`Usb`, the question of `Background` and the preview of `Wallpaper`.
+`DynamicLauncher`, `Usb`, the question of `Background` and the preview of
+`Wallpaper`.
 xdg-desktop-portal takes the others from another backend.
 
 ## Starting
@@ -96,6 +97,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Account` | | AccountsService and a dialog of the shell's |
 | `AppChooser` | | A dialog of the shell's |
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` and a dialog of the shell's |
+| `DynamicLauncher` | 1 | A dialog of the shell's |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
 | `Inhibit` | | logind inhibitor locks |
 | `Lockdown` | | Settei |
@@ -176,6 +178,23 @@ instance only: a key press never gets an application killed.
 
 **`EnableAutostart`** is not implemented. It is deprecated, and
 xdg-desktop-portal writes autostart files itself.
+
+### DynamicLauncher
+
+**`PrepareInstall`** asks the user to confirm a launcher that an application
+installs, such as a web application from a browser. The dialog shows its icon,
+its name, which can be changed unless `editable_name` is false, and for a web
+application its address. The results are the `name` and the `icon`.
+xdg-desktop-portal writes the desktop entry. `SupportedLauncherTypes` is 3,
+applications and web applications.
+
+The icon comes as bytes, which the shell reads from a copy in
+`$XDG_RUNTIME_DIR/xdg-desktop-portal-fluo/`.
+
+**`RequestInstallToken`** answers 2: no application may install launchers
+without asking.
+
+**Left out:** the `modal` and `editable_icon` options and the parent window.
 
 ### Email
 
@@ -328,6 +347,7 @@ xdg-desktop-portal-gnome reaches it over D-Bus.
 | --- | --- |
 | `AccessDialog(u id, (ssssssssssa(ssa(ss)s)) request) -> (u response, a(ss) choices)` | Ask the user to allow or deny something |
 | `ChooseApplication(u id, (sassss) request) -> (u response, s choice)` | Ask the user to pick an application |
+| `InstallLauncher(u id, (ssssb) request) -> (u response, s name)` | Ask the user to confirm a launcher, and its name |
 | `UpdateChoices(u id, as choices)` | Offer other applications in that dialog |
 | `Close(u id)` | Take the dialog of a request down, which ends it |
 
@@ -404,11 +424,11 @@ goes away.
   they came.
 - **`imports/dialogs`** is the QML module `Fluo.Dialogs`, with the singleton
   `Dialogs`: `accessRequested(ticket, …)`, `appChooserRequested(ticket, …)`,
-  `choicesChanged(ticket, choices)` and `requestClosed(ticket)` are emitted on
-  Qt's thread, and `grant(ticket, selected)`, `choose(ticket, appId)` and
-  `deny(ticket)` answer.
-- **`shell/Modules/Portal/`** has `AccessDialog.qml` and
-  `AppChooserDialog.qml`, on top of `PortalDialog.qml`.
+  `launcherRequested(ticket, …)`, `choicesChanged(ticket, choices)` and
+  `requestClosed(ticket)` are emitted on Qt's thread, and
+  `grant(ticket, selected)`, `choose(ticket, value)` and `deny(ticket)` answer.
+- **`shell/Modules/Portal/`** has `AccessDialog.qml`, `AppChooserDialog.qml`
+  and `InstallDialog.qml`, on top of `PortalDialog.qml`.
 
 ### The dialogs
 
@@ -430,7 +450,7 @@ backend in `fluo-portals.conf`.
 
 | Interfaces | Why |
 | --- | --- |
-| FileChooser, Print, DynamicLauncher | The shell does not have their dialogs yet |
+| FileChooser, Print | The GTK backend has their dialogs, and Fluo's shell has none |
 | Screenshot, ScreenCast, RemoteDesktop, InputCapture, Clipboard, GlobalShortcuts | fluo-compositor has no capture or input protocols for them yet |
 
 ## Development

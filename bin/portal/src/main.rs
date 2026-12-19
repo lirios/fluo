@@ -8,7 +8,9 @@ mod access;
 mod account;
 mod app_chooser;
 mod background;
+mod dynamic_launcher;
 mod email;
+mod files;
 mod frontend;
 mod inhibit;
 mod lockdown;
@@ -21,7 +23,7 @@ mod toplevels;
 mod usb;
 mod wallpaper;
 
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser;
 use futures_util::StreamExt;
@@ -89,12 +91,17 @@ async fn run(replace: bool) -> Result<(), Box<dyn std::error::Error>> {
     let inhibit = inhibit::Inhibit::default();
     let inhibitors = inhibit.requests();
     server.at(PATH, inhibit).await?;
-    server
-        .at(PATH, notification::Notification::new(&connection).await?)
-        .await?;
+    let files = Arc::new(files::Files::new());
+    let notification = notification::Notification::new(&connection, files.clone()).await?;
+    server.at(PATH, notification).await?;
     let (settings, changes) = settings::Settings::load();
     server.at(PATH, settings).await?;
-    server.at(PATH, wallpaper::Wallpaper::load(shell)).await?;
+    server
+        .at(PATH, wallpaper::Wallpaper::load(shell.clone()))
+        .await?;
+    server
+        .at(PATH, dynamic_launcher::DynamicLauncher::new(shell, files))
+        .await?;
     let (lockdown, locked) = lockdown::Lockdown::load();
     server.at(PATH, lockdown).await?;
     tokio::spawn(background::follow(connection.clone(), app_states));

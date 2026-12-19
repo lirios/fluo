@@ -16,7 +16,8 @@ use futures_util::{StreamExt, stream};
 use zbus::{Connection, connection, fdo, interface, message::Header, names::BusName};
 
 use crate::{
-    AccessRequest, Answer, AppChoice, AppChooserRequest, ENDED, NAME, PATH, PORTAL_NAME,
+    AccessRequest, Answer, AppChoice, AppChooserRequest, ENDED, LauncherAnswer, LauncherRequest,
+    NAME, PATH, PORTAL_NAME,
     queue::{Caller, Queue, Verdict},
     runs,
 };
@@ -33,6 +34,11 @@ pub enum Event {
     AppChooser {
         ticket: u32,
         request: AppChooserRequest,
+    },
+    /// Show this, and answer with [`Service::choose`] or [`Service::deny`]
+    Launcher {
+        ticket: u32,
+        request: LauncherRequest,
     },
     /// Offer these applications in what `ticket` shows
     Choices { ticket: u32, choices: Vec<String> },
@@ -145,9 +151,10 @@ impl Service {
         lock(&self.queue).answer(ticket, Verdict::Allow(selected));
     }
 
-    /// The user picks the application `app_id` for the request `ticket`
-    pub fn choose(&self, ticket: u32, app_id: &str) {
-        lock(&self.queue).answer(ticket, Verdict::Choose(app_id));
+    /// The user picks `value` for the request `ticket`: the application to
+    /// use, or the name of a launcher
+    pub fn choose(&self, ticket: u32, value: &str) {
+        lock(&self.queue).answer(ticket, Verdict::Choose(value));
     }
 
     /// The user refuses the request `ticket`
@@ -295,6 +302,21 @@ impl Dialogs {
         let (response, mut values) = answer.recv().await.unwrap_or((ENDED, Vec::new()));
         let choice = values.pop().map(|(_, app_id)| app_id).unwrap_or_default();
         Ok((response, choice))
+    }
+
+    #[zbus(out_args("response", "name"))]
+    async fn install_launcher(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+        id: u32,
+        request: LauncherRequest,
+    ) -> fdo::Result<LauncherAnswer> {
+        let caller = self.caller(connection, &header, id).await?;
+        let answer = lock(&self.queue).push(caller, request);
+        let (response, mut values) = answer.recv().await.unwrap_or((ENDED, Vec::new()));
+        let name = values.pop().map(|(_, name)| name).unwrap_or_default();
+        Ok((response, name))
     }
 
     async fn update_choices(

@@ -11,18 +11,10 @@
 
 use std::{
     collections::HashMap,
-    env,
-    fs::{self, File},
-    io,
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::fs::{DirBuilderExt, FileExt},
-    },
+    env, fs,
+    os::fd::{AsFd, OwnedFd},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -41,12 +33,10 @@ use zbus::{
 };
 
 use crate::{
+    files::Files,
     frontend,
     portal::{Error, Options, OptionsExt, PATH, owned},
 };
-
-/// The largest icon or sound read from an application
-const MAX_FILE_SIZE: u64 = 16 << 20;
 
 /// How long an application gets to take an action
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(25);
@@ -228,7 +218,7 @@ impl Converted {
 }
 
 /// A serialized icon or sound: `(sv)`
-fn serialized<'a>(value: &'a Value<'static>) -> Option<(&'a str, &'a Value<'static>)> {
+pub(crate) fn serialized<'a>(value: &'a Value<'static>) -> Option<(&'a str, &'a Value<'static>)> {
     let Value::Structure(structure) = unwrap(value) else {
         return None;
     };
@@ -274,78 +264,6 @@ fn strip_markup(markup: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Icons and sounds that applications pass as file descriptors, written
-/// where the notification server can read them
-struct Files {
-    dir: Option<PathBuf>,
-    next: AtomicU64,
-}
-
-impl Files {
-    fn new() -> Self {
-        let dir = base_dirs::runtime_dir().map(|dir| dir.join("xdg-desktop-portal-fluo"));
-        if let Some(dir) = &dir {
-            // Left over from an earlier run
-            let _ = fs::remove_dir_all(dir);
-            if let Err(error) = fs::DirBuilder::new().mode(0o700).create(dir) {
-                eprintln!("Cannot keep notification images: {error}");
-                return Self {
-                    dir: None,
-                    next: AtomicU64::new(0),
-                };
-            }
-        }
-        Self {
-            dir,
-            next: AtomicU64::new(0),
-        }
-    }
-
-    fn store(&self, fd: OwnedFd) -> io::Result<PathBuf> {
-        let dir = self
-            .dir
-            .as_ref()
-            .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
-        let bytes = read_all(&File::from(fd))?;
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{number}.{}", extension(&bytes)));
-        fs::write(&path, bytes)?;
-        Ok(path)
-    }
-}
-
-// From the start, wherever the shared offset is
-fn read_all(file: &File) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        let read = file.read_at(&mut buffer, bytes.len() as u64)?;
-        if read == 0 {
-            return Ok(bytes);
-        }
-        bytes.extend_from_slice(&buffer[..read]);
-        if bytes.len() as u64 > MAX_FILE_SIZE {
-            return Err(io::Error::other("the file is too large"));
-        }
-    }
-}
-
-fn extension(bytes: &[u8]) -> &'static str {
-    if bytes.starts_with(b"\x89PNG") {
-        "png"
-    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
-        "jpg"
-    } else if bytes.starts_with(b"OggS") {
-        "ogg"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
-        "wav"
-    } else if String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).contains("<svg") {
-        "svg"
-    } else {
-        "bin"
-    }
-}
-
 struct Shown {
     server_id: u32,
     targets: HashMap<String, Action>,
@@ -378,15 +296,15 @@ impl State {
 
 pub(crate) struct Notification {
     state: Arc<Mutex<State>>,
-    files: Files,
+    files: Arc<Files>,
     server: NotificationsProxy<'static>,
 }
 
 impl Notification {
-    pub(crate) async fn new(connection: &Connection) -> zbus::Result<Self> {
+    pub(crate) async fn new(connection: &Connection, files: Arc<Files>) -> zbus::Result<Self> {
         Ok(Self {
             state: Arc::default(),
-            files: Files::new(),
+            files,
             server: NotificationsProxy::new(connection).await?,
         })
     }
@@ -800,15 +718,5 @@ mod tests {
     fn without_a_default_action_clicking_brings_the_app_forward() {
         let converted = Converted::new("", &Options::new());
         assert_eq!(converted.targets["default"].name, "");
-    }
-
-    #[test]
-    fn recognizes_file_types() {
-        assert_eq!(extension(b"\x89PNG\r\n"), "png");
-        assert_eq!(extension(b"\xFF\xD8\xFF\xE0"), "jpg");
-        assert_eq!(extension(b"<?xml?><svg xmlns=\"\"/>"), "svg");
-        assert_eq!(extension(b"OggS\0"), "ogg");
-        assert_eq!(extension(b"RIFF\0\0\0\0WAVEfmt "), "wav");
-        assert_eq!(extension(b"?"), "bin");
     }
 }

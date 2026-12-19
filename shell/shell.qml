@@ -30,6 +30,8 @@ ShellRoot {
 
     AppChooserDialog {}
 
+    InstallDialog {}
+
     Lock {}
 
     Shortcuts {}

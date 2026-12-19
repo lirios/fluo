@@ -10,7 +10,7 @@ use core::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
-use fluo_dialogs::{AccessRequest, AppChooserRequest, Choice, Event, Service};
+use fluo_dialogs::{AccessRequest, AppChooserRequest, Choice, Event, LauncherRequest, Service};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -83,6 +83,22 @@ pub mod qobject {
             filename: QString,
         );
 
+        /// Ask the user to confirm a launcher that an application installs,
+        /// named `name`, which may be changed when `editable_name` is true.
+        /// `icon` may be empty, and `address` is only set for a web
+        /// application.
+        #[qsignal]
+        #[cxx_name = "launcherRequested"]
+        fn launcher_requested(
+            self: Pin<&mut Dialogs>,
+            ticket: u32,
+            app_id: QString,
+            name: QString,
+            icon: QString,
+            address: QString,
+            editable_name: bool,
+        );
+
         /// Offer these applications instead
         #[qsignal]
         #[cxx_name = "choicesChanged"]
@@ -98,9 +114,10 @@ pub mod qobject {
         #[qinvokable]
         fn grant(self: Pin<&mut Dialogs>, ticket: u32, selected: &QStringList);
 
-        /// The user picks the application to use
+        /// The user picks the application to use, or confirms a launcher with
+        /// its name
         #[qinvokable]
-        fn choose(self: Pin<&mut Dialogs>, ticket: u32, app_id: &QString);
+        fn choose(self: Pin<&mut Dialogs>, ticket: u32, value: &QString);
 
         /// The user refuses
         #[qinvokable]
@@ -138,9 +155,9 @@ impl qobject::Dialogs {
         }
     }
 
-    fn choose(self: Pin<&mut Self>, ticket: u32, app_id: &QString) {
+    fn choose(self: Pin<&mut Self>, ticket: u32, value: &QString) {
         if let Some(service) = &self.rust().service {
-            service.choose(ticket, &app_id.to_string());
+            service.choose(ticket, &value.to_string());
         }
     }
 
@@ -159,6 +176,7 @@ impl qobject::Dialogs {
             }
             Event::Access { ticket, request } => self.access(ticket, &request),
             Event::AppChooser { ticket, request } => self.app_chooser(ticket, &request),
+            Event::Launcher { ticket, request } => self.launcher(ticket, &request),
             Event::Choices { ticket, choices } => self.choices_changed(ticket, strings(&choices)),
             Event::Closed { ticket } => self.request_closed(ticket),
         }
@@ -178,6 +196,17 @@ impl qobject::Dialogs {
             QString::from(&request.grant_label),
             QString::from(&request.icon),
             list(request.choices.iter().map(choice)),
+        );
+    }
+
+    fn launcher(self: Pin<&mut Self>, ticket: u32, request: &LauncherRequest) {
+        self.launcher_requested(
+            ticket,
+            QString::from(&request.app_id),
+            QString::from(&request.name),
+            QString::from(&request.icon),
+            QString::from(&request.address),
+            request.editable_name,
         );
     }
 

@@ -7,7 +7,8 @@
 mod common;
 
 use fluo_dialogs::{
-    AccessRequest, AppChooserRequest, Choice, DENIED, DialogsProxy, ENDED, GRANTED, PORTAL_NAME,
+    AccessRequest, AppChooserRequest, Choice, DENIED, DialogsProxy, ENDED, GRANTED,
+    LauncherRequest, PORTAL_NAME,
 };
 use fluo_qml_tests::Qml;
 use tokio::{runtime::Runtime, task::JoinHandle};
@@ -29,6 +30,10 @@ const MEMBERS: &str = r#"
         }
         function onAppChooserRequested(number, appId, choices, lastChoice, uri, filename) {
             root.asked = JSON.stringify([appId, choices, lastChoice, uri, filename]);
+            root.ticket = number;
+        }
+        function onLauncherRequested(number, appId, name, icon, address, editableName) {
+            root.asked = JSON.stringify([appId, name, icon, address, editableName]);
             root.ticket = number;
         }
         function onChoicesChanged(number, choices) {
@@ -154,6 +159,30 @@ fn main() {
     assert_eq!(
         answer(&mut qml, &runtime, pending),
         (GRANTED, "three".to_owned())
+    );
+
+    // It passes a launcher to QML, and its name back
+    let previous = qml.eval("ticket");
+    let install = dialogs.clone();
+    let pending = runtime.spawn(async move {
+        let request = LauncherRequest {
+            app_id: "org.example.App".into(),
+            name: "Mail".into(),
+            icon: "file:///icon.png".into(),
+            address: "https://mail.example.org/".into(),
+            editable_name: true,
+        };
+        install.install_launcher(11, &request).await
+    });
+    qml.wait_for(&format!("ticket !== {previous}"), "true");
+    assert_eq!(
+        qml.eval("asked"),
+        r#"["org.example.App","Mail","file:///icon.png","https://mail.example.org/",true]"#
+    );
+    qml.eval("dialogs.choose(ticket, 'Post')");
+    assert_eq!(
+        answer(&mut qml, &runtime, pending),
+        (GRANTED, "Post".to_owned())
     );
 
     // It denies

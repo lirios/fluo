@@ -136,11 +136,35 @@ pub struct AppChooserRequest {
 /// picked application when granted
 pub type AppChoice = (u32, String);
 
+/// A launcher that an application wants to install, for the user to confirm
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct LauncherRequest {
+    pub app_id: String,
+    /// The name it is proposed under
+    pub name: String,
+    /// The `file:` URI of its icon, or empty
+    pub icon: String,
+    /// What a web application opens, or empty for any other launcher
+    pub address: String,
+    pub editable_name: bool,
+}
+
+/// The `response`, one of [`GRANTED`], [`DENIED`] and [`ENDED`], and the name
+/// of the launcher when granted
+pub type LauncherAnswer = (u32, String);
+
 /// Something to ask the user
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Access(AccessRequest),
     AppChooser(AppChooserRequest),
+    Launcher(LauncherRequest),
+}
+
+impl From<LauncherRequest> for Request {
+    fn from(request: LauncherRequest) -> Self {
+        Request::Launcher(request)
+    }
 }
 
 impl From<AccessRequest> for Request {
@@ -169,6 +193,9 @@ pub trait Dialogs {
 
     /// Returns once the user picked an application, or the request ended
     fn choose_application(&self, id: u32, request: &AppChooserRequest) -> zbus::Result<AppChoice>;
+
+    /// Returns once the user confirmed or refused the launcher
+    fn install_launcher(&self, id: u32, request: &LauncherRequest) -> zbus::Result<LauncherAnswer>;
 
     /// Offers other applications in the dialog of a request
     fn update_choices(&self, id: u32, choices: &[String]) -> zbus::Result<()>;
