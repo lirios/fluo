@@ -60,7 +60,7 @@ the backend with an environment of its own.
 | File | Installed in | Content |
 | --- | --- | --- |
 | `fluo.portal` | `share/xdg-desktop-portal/portals` | The bus name, and only the interfaces this backend implements |
-| `fluo-portals.conf` | `share/xdg-desktop-portal` | `default=fluo;gtk;` when `XDG_CURRENT_DESKTOP` is `Fluo` |
+| `fluo-portals.conf` | `share/xdg-desktop-portal` | `default=fluo;gtk;` when `XDG_CURRENT_DESKTOP` is `Fluo`, and who provides `Secret` |
 | `org.freedesktop.impl.portal.desktop.fluo.service` | `share/dbus-1/services` | D-Bus activation |
 | `xdg-desktop-portal-fluo.service` | the systemd user unit directory | The unit |
 
@@ -70,6 +70,10 @@ backend fills in the rest when it is installed. Fluo provides `Access`, so
 that xdg-desktop-portal offers the Background, Wallpaper, Camera and Location
 portals without another backend: without an Access backend it does not offer
 them at all.
+
+The `Secret` portal is the keyring's job, and the GTK backend does not provide
+it, so `fluo-portals.conf` names `oo7-portal`. It has to be installed, and the
+keyring unlocked, for sandboxed applications to get a secret.
 
 **Where xdg-desktop-portal looks:**
 
