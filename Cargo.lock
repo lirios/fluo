@@ -2592,6 +2592,7 @@ dependencies = [
 [[package]]
 name = "settei"
 version = "0.1.0"
+source = "git+https://github.com/lirios/settei.git#82be214c3e554be0d39733bbad34b33986dace0d"
 dependencies = [
  "bincode",
  "clap",
