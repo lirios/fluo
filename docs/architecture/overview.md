@@ -17,8 +17,8 @@ and QML modules around them.
 | `bin/portal/` | Rust backend for `xdg-desktop-portal`: the portals that need no dialogs, and those whose dialogs the shell shows. |
 | `bin/settings/` | Settings application, `io.liri.Fluo.Settings`, written in Rust with a Fluid QML window, for phones and desktops. |
 | `crates/xdg/` | Rust library for the freedesktop.org specifications the Fluo programs share, such as desktop entries. |
-| `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks, power actions and writing the backlight. |
-| `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, and locking with logind. |
+| `crates/logind/` | Rust library for systemd-logind, which all of Fluo's code that talks to it uses: its manager, login sessions and seats, session control, inhibitor locks and what they hold back, power actions and writing the backlight. |
+| `crates/session-client/` | Rust library for the shell's side of the session: logging out and starting applications through `fluo-session`, who holds back logging out or sleep, and locking with logind. |
 | `crates/shell-protocol/` | Rust bindings of `fluo_shell_v1`, the private protocol between the compositor and the shell (`protocols/`). |
 | `crates/shell-client/` | Rust library for the shell's side of that protocol: what the compositor asks of the shell, such as showing the power menu. |
 | `crates/dialogs/` | Rust library for the dialogs the shell shows for the portal: the private D-Bus service and the portal's side of it. |
@@ -60,7 +60,7 @@ do this already.
 
 ## Components
 
-- [The compositor](compositor.md): windows, the shell process, input devices and power keys
+- [The compositor](compositor.md): windows, the shell process, input devices, idling and power keys
 - [The tty backend](tty-backend.md): running on a console
 - [The shell link](shell-link.md): the protocol between the compositor and the shell
 - [Keybindings](keybindings.md): keyboard shortcuts

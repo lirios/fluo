@@ -124,6 +124,13 @@ The output is named after the connector (`eDP-1`), with its physical size and
 no make or model, because Fluo reads no EDID. Its scale is 1. The pointer starts
 in the middle of the screen.
 
+## Blanking
+
+When the user [stays away](compositor.md#idling), Fluo disables the screen's
+planes, connector and CRTC (`DrmCompositor::clear`), and draws nothing until
+input comes back, when the next frame sets the mode again. A lock asked for
+meanwhile is confirmed, because nothing of the session can be seen.
+
 ## Power keys and the lid switch
 
 On a console, the compositor holds logind's `handle-power-key`,

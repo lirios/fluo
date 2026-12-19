@@ -19,10 +19,24 @@ use wayland_client::{
         wl_surface::WlSurface, wl_touch,
     },
 };
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
+};
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
     ext_session_lock_v1::{self, ExtSessionLockV1},
+};
+use wayland_protocols::wp::{
+    idle_inhibit::zv1::client::{
+        zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+        zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+    },
+    keyboard_shortcuts_inhibit::zv1::client::{
+        zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+        zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1},
+    },
 };
 use wayland_protocols::xdg::{
     decoration::zv1::client::{
@@ -90,6 +104,10 @@ pub(super) struct Recorded {
     pub(super) power_menus: Vec<u32>,
     /// The shortcuts the shell was told about, and whether each was pressed
     pub(super) shortcuts: Vec<(String, bool)>,
+    /// What the idle notifications told, by the number given to each
+    pub(super) idle: Vec<(usize, bool)>,
+    /// Whether the shortcuts inhibitor was told to be active, each time
+    pub(super) inhibiting: Vec<bool>,
 }
 
 pub(super) struct Surface {
@@ -272,6 +290,38 @@ impl Client {
             toplevel,
             decoration,
         }
+    }
+
+    /// An idle notification, of input alone if `input_only`.
+    pub(super) fn idle_notification(
+        &self,
+        number: usize,
+        timeout_ms: u32,
+        input_only: bool,
+    ) -> ExtIdleNotificationV1 {
+        let qh = self.qh();
+        let list = self.list.as_ref().unwrap();
+        let notifier: ExtIdleNotifierV1 = list.bind(&qh, 2..=2, ()).unwrap();
+        let seat = self.seat.as_ref().unwrap();
+        if input_only {
+            notifier.get_input_idle_notification(timeout_ms, seat, &qh, number)
+        } else {
+            notifier.get_idle_notification(timeout_ms, seat, &qh, number)
+        }
+    }
+
+    pub(super) fn inhibit_idle(&self, surface: &WlSurface) -> ZwpIdleInhibitorV1 {
+        let qh = self.qh();
+        let list = self.list.as_ref().unwrap();
+        let manager: ZwpIdleInhibitManagerV1 = list.bind(&qh, 1..=1, ()).unwrap();
+        manager.create_inhibitor(surface, &qh, ())
+    }
+
+    pub(super) fn inhibit_shortcuts(&self, surface: &WlSurface) -> ZwpKeyboardShortcutsInhibitorV1 {
+        let qh = self.qh();
+        let list = self.list.as_ref().unwrap();
+        let manager: ZwpKeyboardShortcutsInhibitManagerV1 = list.bind(&qh, 1..=1, ()).unwrap();
+        manager.inhibit_shortcuts(surface, self.seat.as_ref().unwrap(), &qh, ())
     }
 
     /// Start listing windows, like a task bar does.
@@ -637,6 +687,45 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Recorded {
         zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
     ]);
 }
+
+impl Dispatch<ExtIdleNotificationV1, usize> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        number: &usize,
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.idle.push((*number, true)),
+            ext_idle_notification_v1::Event::Resumed => state.idle.push((*number, false)),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpKeyboardShortcutsInhibitorV1,
+        event: zwp_keyboard_shortcuts_inhibitor_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Active => state.inhibiting.push(true),
+            zwp_keyboard_shortcuts_inhibitor_v1::Event::Inactive => state.inhibiting.push(false),
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(Recorded: ignore ExtIdleNotifierV1);
+delegate_noop!(Recorded: ignore ZwpIdleInhibitManagerV1);
+delegate_noop!(Recorded: ignore ZwpIdleInhibitorV1);
+delegate_noop!(Recorded: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 
 impl Dispatch<wl_callback::WlCallback, ()> for Recorded {
     fn event(

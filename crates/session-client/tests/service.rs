@@ -15,9 +15,10 @@ use std::{
 };
 
 use common::Bus;
-use fluo_session_client::{Event, Service};
+use fluo_session_client::{Blocker, Event, Service};
 use zbus::{
     Connection, fdo, interface,
+    object_server::SignalEmitter,
     zvariant::{ObjectPath, OwnedFd, OwnedObjectPath},
 };
 
@@ -72,6 +73,12 @@ impl Manager {
             .push(fs::File::from(std::os::fd::OwnedFd::from(writer)));
         std::os::fd::OwnedFd::from(reader).into()
     }
+
+    fn list_inhibitors(&self) -> Vec<(String, String, String, String, u32, u32)> {
+        let lock = ["sleep", "Player", "Playing", "block-weak"].map(String::from);
+        let [what, who, why, mode] = lock;
+        vec![(what, who, why, mode, 1000, 1)]
+    }
 }
 
 struct Session(Calls);
@@ -90,6 +97,23 @@ impl SessionManager {
     fn logout(&self) {
         self.0.push("Logout");
     }
+
+    fn force_logout(&self) {
+        self.0.push("ForceLogout");
+    }
+
+    fn list_inhibitors(&self) -> Vec<(String, String, u32)> {
+        if !self.0.all().contains(&"held".to_owned()) {
+            return Vec::new();
+        }
+        vec![
+            ("org.example.Editor".into(), "Unsaved work".into(), 1),
+            ("org.example.Chat".into(), "In a call".into(), 2),
+        ]
+    }
+
+    #[zbus(signal)]
+    async fn logout_blocked(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 #[derive(Debug, zbus::DBusError)]
@@ -225,6 +249,44 @@ async fn follows_fluo_session_and_the_login_session() {
     ] {
         assert!(all.contains(&call.to_owned()), "{call} in {all:?}");
     }
+
+    // An application calls off the logout, which only its own flag does
+    calls.push("held");
+    let emitter = SignalEmitter::new(&fluo, "/io/liri/Fluo/SessionManager").unwrap();
+    SessionManager::logout_blocked(&emitter).await.unwrap();
+    assert_eq!(
+        next(&receiver),
+        Event::LogoutBlockers(vec![Blocker {
+            who: "org.example.Editor".into(),
+            why: "Unsaved work".into()
+        }])
+    );
+    assert_eq!(
+        next(&receiver),
+        Event::SwitchUserBlockers(vec![Blocker {
+            who: "org.example.Chat".into(),
+            why: "In a call".into()
+        }])
+    );
+    assert_eq!(next(&receiver), Event::LogoutBlocked);
+    assert!(service.force_logout());
+    for _ in 0..200 {
+        if calls.all().contains(&"ForceLogout".to_owned()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(calls.all().contains(&"ForceLogout".to_owned()));
+
+    // Who keeps the system awake is looked for when asked
+    assert!(service.refresh_sleep_blockers());
+    assert_eq!(
+        next(&receiver),
+        Event::SleepBlockers(vec![Blocker {
+            who: "Player".into(),
+            why: "Playing".into()
+        }])
+    );
 
     // logind asks the shell to lock and unlock
     emit(

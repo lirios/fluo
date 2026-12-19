@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{error::Error, ffi::OsString, io, os::fd::AsFd, sync::Arc};
+use std::{error::Error, ffi::OsString, io, os::fd::AsFd, sync::Arc, time::Instant};
 
 use smithay::{
     reexports::{
-        calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
+        calloop::{
+            EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+            generic::Generic,
+            timer::{TimeoutAction, Timer},
+        },
         wayland_server::Display,
     },
     wayland::socket::ListeningSocketSource,
@@ -69,20 +73,56 @@ pub(crate) fn register_wayland<B: 'static>(
     Ok(socket_name)
 }
 
+/// Wakes the loop when something is due for a user who stays away
+#[derive(Default)]
+struct IdleTimer(Option<(RegistrationToken, Instant)>);
+
+impl IdleTimer {
+    /// Sets the timer, unless it goes off early enough already
+    fn arm<B: 'static>(&mut self, handle: &LoopHandle<'_, Runtime<B>>, aurora: &Aurora) {
+        let Some(deadline) = aurora.idle.tracker.next_deadline() else {
+            return;
+        };
+        // One that went off is gone from the loop
+        let waiting = self.0.filter(|(_, at)| *at > Instant::now());
+        if waiting.is_some_and(|(_, at)| at <= deadline) {
+            return;
+        }
+        if let Some((token, _)) = waiting {
+            handle.remove(token);
+        }
+        let timer = handle.insert_source(Timer::from_deadline(deadline), |_, _, runtime| {
+            runtime.aurora.idle_tick(Instant::now());
+            TimeoutAction::Drop
+        });
+        match timer {
+            Ok(token) => self.0 = Some((token, deadline)),
+            Err(error) => eprintln!("Could not wait for the user to stay away: {error}"),
+        }
+    }
+}
+
 /// Runs the compositor until it stops. `redraw` is called once at the start,
 /// and then whenever something asked for a new frame; a backend may render
-/// from it right away, or ask its windowing system for a frame.
+/// from it right away, or ask its windowing system for a frame. `fulfil` does
+/// what the compositor asked of the backend since the last events.
 pub(crate) fn run<B: 'static>(
     mut event_loop: EventLoop<Runtime<B>>,
     mut runtime: Runtime<B>,
+    mut fulfil: impl FnMut(&mut Runtime<B>),
     mut redraw: impl FnMut(&mut Runtime<B>),
 ) -> Result<(), Box<dyn Error>> {
     redraw(&mut runtime);
     let signal = event_loop.get_signal();
+    let handle = event_loop.handle();
+    let mut idle = IdleTimer::default();
+    idle.arm(&handle, &runtime.aurora);
     event_loop.run(None, &mut runtime, |runtime| {
         if runtime.aurora.quit {
             signal.stop();
         }
+        runtime.aurora.update_idle_inhibition(Instant::now());
+        fulfil(runtime);
         if std::mem::take(&mut runtime.redraw) {
             redraw(runtime);
         }
@@ -92,6 +132,7 @@ pub(crate) fn run<B: 'static>(
             runtime.error.get_or_insert_with(|| Box::new(error));
             signal.stop();
         }
+        idle.arm(&handle, &runtime.aurora);
     })?;
 
     runtime.error.map_or(Ok(()), Err)

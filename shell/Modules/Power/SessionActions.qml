@@ -22,8 +22,11 @@ Singleton {
             title: qsTr("Log out?"),
             text: qsTr("You will be logged out"),
             confirmText: qsTr("Log out"),
-            run: () => {
-                if (Session.canLogout)
+            anywayText: qsTr("Log out anyway"),
+            run: anyway => {
+                if (Session.canLogout && anyway)
+                    Session.forceLogout();
+                else if (Session.canLogout)
                     Session.logout();
                 else
                     Quickshell.execDetached(["kill", "-TERM", actions.compositorPid]);

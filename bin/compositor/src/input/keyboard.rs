@@ -75,6 +75,9 @@ impl Aurora {
 
     fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
         let keyboard = self.seat.get_keyboard().unwrap();
+        // Asked before the keyboard is borrowed for the key
+        let has_inhibitor = self.focused_shortcuts_inhibitor().is_some();
+        let inhibited = self.shortcuts_inhibited();
         let action = keyboard.input::<Option<(Action, Modifiers)>, _>(
             self,
             code,
@@ -129,6 +132,15 @@ impl Aurora {
                 let Some(binding) = sym.and_then(|sym| aurora.bindings.get(held, sym)) else {
                     return FilterResult::Forward;
                 };
+                // What takes the shortcuts back has to stay the compositor's,
+                // and is nothing without something to take them from
+                if binding.target == Target::Compositor(Action::RestoreShortcuts) {
+                    if !has_inhibitor {
+                        return FilterResult::Forward;
+                    }
+                } else if inhibited {
+                    return FilterResult::Forward;
+                }
                 match binding.target {
                     Target::Compositor(action) => {
                         aurora.suppressed_keys.insert(code, None);
@@ -176,11 +188,21 @@ impl Aurora {
             self.switch_window(backwards, held);
             return;
         }
+        if action == Action::RestoreShortcuts {
+            if let Some(inhibitor) = self.focused_shortcuts_inhibitor() {
+                if inhibitor.is_active() {
+                    inhibitor.inactivate();
+                } else {
+                    inhibitor.activate();
+                }
+            }
+            return;
+        }
         let Some(window) = self.active_window() else {
             return;
         };
         match action {
-            Action::SwitchWindow { .. } => {}
+            Action::SwitchWindow { .. } | Action::RestoreShortcuts => {}
             Action::Close => self.close_window(&window),
             Action::ToggleMaximized => self.toggle_maximized(&window),
             Action::ToggleFullscreen => {

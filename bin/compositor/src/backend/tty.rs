@@ -17,6 +17,7 @@ use std::{
 
 use fluo_backlight::{SYSFS_BACKLIGHT, devices, preferred};
 use fluo_logind::{
+    What,
     brightness::Writer,
     controller::{Event as Logind, PauseKind, device_numbers},
     power::Action,
@@ -63,11 +64,12 @@ use self::{
 };
 use crate::{
     cursor::Cursors,
+    idle::{Stage, Watched},
     input::{BackendRequest, PowerKey},
     keybindings,
     logind::{self, Outcome, Request},
     peripherals::{self, PointerSettings},
-    power::{self, Act, Policy, PowerPress, Settings},
+    power::{self, Act, Policy, PowerPress, SUSPEND_RETRY, Settings},
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
@@ -98,11 +100,12 @@ enum Frame {
     QueuedAndDirty,
 }
 
-/// The power keys and the lid switch, taken from logind, and what to do with
-/// them
+/// What the settings say to do with the power keys, the lid switch and a user
+/// who stays away
 struct Power {
-    /// Holds them back from logind, which acts on them itself without it
-    logind: logind::Handler,
+    /// The keys and the lid, taken from logind, which acts on them itself
+    /// without this
+    keys: Option<logind::Keys>,
     settings: Settings,
     policy: Policy,
 }
@@ -143,9 +146,13 @@ pub(crate) struct Tty {
     /// The backlight device of the screen, and the way to set it.
     backlight: Option<String>,
     brightness: Option<Writer>,
-    /// Set when Fluo handles the power keys and the lid switch. Without it,
-    /// logind does.
+    /// Asks logind for what it takes its hands for
+    logind: Option<logind::Caller>,
+    /// None when the settings cannot be read
     power: Option<Power>,
+    role: Role,
+    /// The screen is off, because the user is away
+    blanked: bool,
     power_key: Option<HeldPowerKey>,
     /// Whether the lid is closed, as the last event told
     lid_closed: bool,
@@ -246,36 +253,43 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
     )
     .inspect_err(|error| eprintln!("Could not set the backlight through logind: {error}"))
     .ok();
-    // Only here: nested, the keys and the lid belong to the host desktop.
-    // Without the settings Fluo would not know what to do with them, so it
-    // leaves them to logind.
-    let (power, power_events) = match Settings::load() {
-        Ok((settings, policy, settings_changes)) => {
-            match logind::Handler::start(
-                session.controller().connection().inner(),
-                session.controller().path(),
-            ) {
-                Ok((logind, outcomes)) => (
-                    Some(Power {
-                        logind,
-                        settings,
-                        policy,
-                    }),
-                    Some((outcomes, settings_changes)),
-                ),
-                Err(error) => {
+    // Only here: nested, the keys, the lid and idling belong to the host
+    // desktop
+    let connection = session.controller().connection().inner().clone();
+    let (caller, outcomes) = match logind::Caller::start(&connection, session.controller().path()) {
+        Ok((caller, outcomes)) => (Some(caller), Some(outcomes)),
+        Err(error) => {
+            eprintln!("Could not ask anything of logind: {error}");
+            (None, None)
+        }
+    };
+    let blocked_changes = logind::watch_blocked(&connection)
+        .inspect_err(|error| eprintln!("Could not follow logind's inhibitors: {error}"))
+        .ok();
+    // Without the settings Fluo would not know what to do with the keys and the
+    // lid, so it leaves them to logind
+    let (power, settings_changes) = match Settings::load() {
+        Ok((settings, policy, changes)) => {
+            let keys = logind::Keys::take(&connection)
+                .inspect_err(|error| {
                     eprintln!(
-                        "Could not take the power keys and the lid switch from logind, \
-                             which keeps handling them: {error}"
-                    );
-                    (None, None)
-                }
-            }
+                        "Could not take the power keys and the lid switch from logind, which \
+                         keeps handling them: {error}"
+                    )
+                })
+                .ok()
+                .filter(|_| caller.is_some());
+            let power = Power {
+                keys,
+                settings,
+                policy,
+            };
+            (Some(power), Some(changes))
         }
         Err(error) => {
             eprintln!(
-                "logind keeps handling the power keys and the lid switch, as the power \
-                     settings could not be read: {error}"
+                "logind keeps handling the power keys and the lid switch, and nothing happens \
+                 when idle, as the power settings could not be read: {error}"
             );
             (None, None)
         }
@@ -307,7 +321,10 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         cursors: Cursors::from_env(),
         backlight: None,
         brightness,
+        logind: caller,
         power,
+        role,
+        blanked: false,
         power_key: None,
         lid_closed: false,
         docked: false,
@@ -317,6 +334,7 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         start: Instant::now(),
     };
     tty.update_outputs(&mut aurora);
+    tty.apply_idle_stages(&mut aurora);
     // Start in the middle of the screen
     if let Some(geometry) = aurora.output_geometry() {
         aurora.move_pointer(
@@ -341,24 +359,50 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
     handle.insert_source(UdevBackend::new(&seat)?, move |event, _, runtime| {
         udev(runtime, event, &signal)
     })?;
-    if let Some((outcomes, settings_changes)) = power_events {
-        handle.insert_source(outcomes, |event, _, _| {
+    if let Some(outcomes) = outcomes {
+        handle.insert_source(outcomes, |event, _, runtime| {
             if let Channel::Msg(Outcome {
                 request,
                 result: Err(error),
             }) = event
             {
                 eprintln!("logind could not {}: {error}", request.name());
+                // The user is still away, and no input will ask again
+                if request == Request::IdleSuspend {
+                    runtime.aurora.idle.tracker.retry(
+                        &Watched::Stage(Stage::Suspend),
+                        SUSPEND_RETRY,
+                        Instant::now(),
+                    );
+                }
             }
         })?;
-        handle.insert_source(settings_changes, |event, _, runtime| {
+    }
+    if let Some(changes) = settings_changes {
+        handle.insert_source(changes, |event, _, runtime| {
+            let Runtime {
+                backend: tty,
+                aurora,
+                ..
+            } = runtime;
             if let Channel::Msg(()) = event
-                && let Some(power) = &mut runtime.backend.power
+                && let Some(power) = &mut tty.power
             {
                 match power.settings.read() {
-                    Ok(policy) => power.policy = policy,
+                    Ok(policy) if policy != power.policy => {
+                        power.policy = policy;
+                        tty.apply_idle_stages(aurora);
+                    }
+                    Ok(_) => {}
                     Err(error) => eprintln!("Keeping the power settings as they were: {error}"),
                 }
+            }
+        })?;
+    }
+    if let Some(changes) = blocked_changes {
+        handle.insert_source(changes, |event, _, runtime| {
+            if let Channel::Msg(blocked) = event {
+                runtime.aurora.idle.blocked = blocked;
             }
         })?;
     }
@@ -393,7 +437,15 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         |runtime: &mut Runtime<Tty>| runtime.aurora.is_locked(),
         runtime::stop,
     )?;
-    runtime::run(event_loop, runtime, render)
+    runtime::run(event_loop, runtime, fulfil, render)
+}
+
+/// Does what the compositor asked for
+fn fulfil(runtime: &mut Runtime<Tty>) {
+    for request in std::mem::take(&mut runtime.aurora.backend_requests) {
+        runtime.backend.fulfil(&mut runtime.aurora, request);
+        runtime.redraw = true;
+    }
 }
 
 impl Tty {
@@ -527,7 +579,7 @@ impl Tty {
             // Without the inhibitors, logind acts on the keys itself
             BackendRequest::PowerKey(PowerKey::Power) => self.power_pressed(aurora),
             BackendRequest::PowerKey(key) => {
-                let act = self.power.as_ref().and_then(|power| power.policy.key(key));
+                let act = self.keys_policy().and_then(|policy| policy.key(key));
                 self.act(aurora, act);
             }
             BackendRequest::PowerKeyReleased(PowerKey::Power) => self.power_released(aurora),
@@ -559,13 +611,95 @@ impl Tty {
                     eprintln!("Could not set the backlight {name}: {error}");
                 }
             }
+            BackendRequest::Idle { stage, idle } => self.idle_stage(aurora, stage, idle),
         }
     }
 
-    /// Asks logind for something, when Fluo handles the keys and the lid.
+    /// What the keys and the lid do, when Fluo handles them
+    fn keys_policy(&self) -> Option<&Policy> {
+        let power = self.power.as_ref().filter(|power| power.keys.is_some())?;
+        Some(&power.policy)
+    }
+
+    /// Starts counting how long the user is away, from now
+    fn apply_idle_stages(&mut self, aurora: &mut Aurora) {
+        let stages = match &self.power {
+            Some(power) if !self.paused => power.policy.stages(self.role == Role::Session),
+            _ => Vec::new(),
+        };
+        aurora.set_idle_stages(&stages, Instant::now());
+    }
+
+    /// The user stayed away long enough for `stage`, or came back
+    fn idle_stage(&mut self, aurora: &mut Aurora, stage: Stage, idle: bool) {
+        match stage {
+            // A session in the background says for itself that it is idle
+            Stage::Hint => self.perform(Some(Request::IdleHint(idle || self.paused))),
+            Stage::Blank => self.set_blanked(aurora, idle),
+            Stage::Lock if idle && !aurora.is_locked() => self.perform(Some(Request::LockSession)),
+            Stage::Suspend if idle => self.idle_suspend(aurora),
+            Stage::Lock | Stage::Suspend => {}
+        }
+    }
+
+    /// Suspends a user who is away, or waits to ask again
+    fn idle_suspend(&mut self, aurora: &mut Aurora) {
+        let Some(power) = &self.power else {
+            return;
+        };
+        let now = Instant::now();
+        let asked = power.policy.idle_suspend(
+            power::on_ac(Path::new(power::POWER_SUPPLY)),
+            aurora.idle.tracker.idle_for(now),
+            aurora.idle.blocked.contains(What::SLEEP),
+        );
+        match asked {
+            Ok(()) => self.perform(Some(Request::IdleSuspend)),
+            Err(wait) => aurora.idle.tracker.retry(
+                &Watched::Stage(Stage::Suspend),
+                wait.min(SUSPEND_RETRY),
+                now,
+            ),
+        }
+    }
+
+    /// Turns the screen off, or on again
+    fn set_blanked(&mut self, aurora: &mut Aurora, blanked: bool) {
+        if self.blanked == blanked {
+            return;
+        }
+        self.blanked = blanked;
+        // Another session has the screen: coming back draws on it
+        if self.paused {
+            return;
+        }
+        if !blanked {
+            self.restart_frames();
+            return;
+        }
+        if let Some(driven) = &mut self.driven {
+            if let Err(error) = driven
+                .scanout
+                .with_compositor(|compositor| compositor.clear())
+            {
+                eprintln!("Could not blank the screen: {error}");
+                // It still shows the session, so a lock has to draw over it
+                self.blanked = false;
+                return;
+            }
+            driven.frame = Frame::Idle;
+            if let Some(token) = driven.frame_callbacks.take() {
+                self.handle.remove(token);
+            }
+        }
+        // Nothing of the session can be seen
+        aurora.confirm_lock();
+    }
+
+    /// Asks logind for something
     fn perform(&self, request: Option<Request>) {
-        if let (Some(power), Some(request)) = (&self.power, request) {
-            power.logind.perform(request);
+        if let (Some(logind), Some(request)) = (&self.logind, request) {
+            logind.perform(request);
         }
     }
 
@@ -581,7 +715,7 @@ impl Tty {
     /// Asks the shell to show the power choices. A key press must always do
     /// something, so without a shell that does, the system suspends.
     fn show_power_menu(&mut self, aurora: &mut Aurora) {
-        if self.power.is_none() {
+        if self.keys_policy().is_none() {
             return;
         }
         let Some(serial) = aurora.show_power_menu() else {
@@ -608,10 +742,10 @@ impl Tty {
 
     /// The power button went down: it acts, or waits to see for how long.
     fn power_pressed(&mut self, aurora: &mut Aurora) {
-        let Some(power) = &self.power else {
+        let Some(policy) = self.keys_policy() else {
             return;
         };
-        let (short, long) = match power.policy.power_pressed() {
+        let (short, long) = match policy.power_pressed() {
             PowerPress::Now(act) => {
                 self.act(aurora, act);
                 return;
@@ -655,11 +789,11 @@ impl Tty {
     /// Does what the settings say a closed lid does. Without the inhibitor,
     /// logind does it.
     fn lid_closed_request(&self, docked: bool, at_startup: bool) {
-        let Some(power) = &self.power else {
+        let Some(policy) = self.keys_policy() else {
             return;
         };
         let on_ac = power::on_ac(Path::new(power::POWER_SUPPLY));
-        self.perform(power.policy.lid_closed(docked, at_startup, on_ac));
+        self.perform(policy.lid_closed(docked, at_startup, on_ac));
     }
 
     /// Whether logind means this device by its numbers.
@@ -674,6 +808,11 @@ impl Tty {
         }
         self.paused = true;
         self.outputs.pause();
+        // Nobody is at this session: it does nothing about being left alone,
+        // and does not keep the system from counting as idle
+        self.apply_idle_stages(aurora);
+        self.blanked = false;
+        self.perform(Some(Request::IdleHint(true)));
         // The release goes to the other session, and is no short press
         self.release_power_key();
         // The key releases go to the other session
@@ -698,6 +837,9 @@ impl Tty {
         self.paused = false;
         self.restart_frames();
         self.update_outputs(aurora);
+        aurora.idle_activity(Instant::now());
+        self.apply_idle_stages(aurora);
+        self.perform(Some(Request::IdleHint(false)));
     }
 
     /// After sleep, the screen may have lost what was set on it.
@@ -715,6 +857,8 @@ impl Tty {
         }
         self.restart_frames();
         self.update_outputs(aurora);
+        // Waking the system is the user coming back
+        aurora.idle_activity(Instant::now());
     }
 
     /// Forget the frame in flight, which no vblank will end.
@@ -728,6 +872,10 @@ impl Tty {
     fn render(&mut self, aurora: &mut Aurora) -> Result<(), Box<dyn Error>> {
         aurora.import_dmabufs(&mut self.renderer);
         if self.paused {
+            return Ok(());
+        }
+        if self.blanked {
+            aurora.confirm_lock();
             return Ok(());
         }
         let Some(driven) = self.driven.as_mut() else {
@@ -836,9 +984,7 @@ fn input(runtime: &mut Runtime<Tty>, event: InputEvent<LibinputInputBackend>) {
         }
     }
     runtime.aurora.process_input(event);
-    for request in std::mem::take(&mut runtime.aurora.backend_requests) {
-        runtime.backend.fulfil(&mut runtime.aurora, request);
-    }
+    fulfil(runtime);
     runtime.redraw = true;
 }
 
@@ -858,6 +1004,8 @@ fn udev(
         UdevEvent::Changed { device_id } if device_id == tty.node.dev_id() => {
             // Screens plugged in or out
             if !tty.paused {
+                // By someone who is there
+                aurora.idle_activity(Instant::now());
                 tty.update_outputs(aurora);
                 *redraw = true;
             }

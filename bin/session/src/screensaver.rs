@@ -7,7 +7,6 @@
 //! the session's LockedHint, which the shell sets.
 
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
     time::Instant,
 };
@@ -15,62 +14,24 @@ use std::{
 use fluo_logind::{Inhibitor, ManagerProxy, Mode, SessionProxy, What, idle_time, inhibit};
 use futures_util::StreamExt;
 use zbus::{
-    Connection, fdo, interface,
-    message::Header,
-    names::{BusName, OwnedUniqueName, UniqueName, WellKnownName},
-    object_server::SignalEmitter,
+    Connection, fdo, interface, message::Header, names::WellKnownName, object_server::SignalEmitter,
 };
 
-use crate::logind::Logind;
+use crate::{
+    cookies::{self, Cookies},
+    logind::Logind,
+};
 
 pub(crate) const NAME: &str = "org.freedesktop.ScreenSaver";
 // Applications use either one
 pub(crate) const PATHS: [&str; 2] = ["/ScreenSaver", "/org/freedesktop/ScreenSaver"];
 
-struct Cookie {
-    owner: OwnedUniqueName,
-    // Released when the cookie is dropped
-    _inhibitor: Option<Inhibitor>,
-}
-
-#[derive(Default)]
-struct Cookies {
-    next: u32,
-    active: HashMap<u32, Cookie>,
-}
-
-impl Cookies {
-    fn add(&mut self, owner: OwnedUniqueName, inhibitor: Option<Inhibitor>) -> u32 {
-        // Zero is never handed out
-        self.next = self.next.wrapping_add(1).max(1);
-        while self.active.contains_key(&self.next) {
-            self.next = self.next.wrapping_add(1).max(1);
-        }
-        self.active.insert(
-            self.next,
-            Cookie {
-                owner,
-                _inhibitor: inhibitor,
-            },
-        );
-        self.next
-    }
-
-    fn remove(&mut self, cookie: u32) -> bool {
-        self.active.remove(&cookie).is_some()
-    }
-
-    fn remove_owner(&mut self, owner: &UniqueName<'_>) {
-        self.active
-            .retain(|_, cookie| cookie.owner.as_ref() != *owner);
-    }
-}
-
 struct State {
     session: Option<SessionProxy<'static>>,
     manager: Option<ManagerProxy<'static>>,
     locked_since: Mutex<Option<Instant>>,
-    cookies: Mutex<Cookies>,
+    /// The locks, released when their cookie goes
+    cookies: Mutex<Cookies<Option<Inhibitor>>>,
 }
 
 impl State {
@@ -78,7 +39,7 @@ impl State {
         self.locked_since.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn cookies(&self) -> MutexGuard<'_, Cookies> {
+    fn cookies(&self) -> MutexGuard<'_, Cookies<Option<Inhibitor>>> {
         self.cookies.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -131,14 +92,11 @@ impl ScreenSaver {
     async fn inhibit(
         &self,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
         application_name: &str,
         reason_for_inhibit: &str,
     ) -> fdo::Result<u32> {
-        let owner = header
-            .sender()
-            .ok_or_else(|| fdo::Error::Failed("the caller has no name".into()))?
-            .to_owned()
-            .into();
+        let owner = cookies::sender(&header)?;
         let inhibitor = match &self.state.manager {
             Some(manager) => Some(
                 inhibit(
@@ -153,7 +111,11 @@ impl ScreenSaver {
             ),
             None => None,
         };
-        Ok(self.state.cookies().add(owner, inhibitor))
+        let cookie = self.state.cookies().add(owner.clone(), inhibitor);
+        if cookies::has_left(connection, &owner).await {
+            self.state.cookies().remove(cookie);
+        }
+        Ok(cookie)
     }
 
     async fn un_inhibit(&self, cookie: u32) {
@@ -194,7 +156,10 @@ pub(crate) async fn serve(connection: &Connection, logind: Option<&Logind>) -> z
             state.clone(),
         ));
     }
-    tokio::spawn(release_when_gone(connection.clone(), state));
+    // Locks of programs that quit or crash without releasing them
+    tokio::spawn(cookies::on_leaving(connection.clone(), async move |name| {
+        state.cookies().remove_owner(name);
+    }));
 
     let name = WellKnownName::try_from(NAME)?;
     let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
@@ -234,67 +199,5 @@ async fn follow_locked_hint(
                 eprintln!("Could not emit ActiveChanged: {error}");
             }
         }
-    }
-}
-
-// Inhibitors of programs that quit or crash without releasing them
-async fn release_when_gone(connection: Connection, state: Arc<State>) {
-    let changes = async {
-        fdo::DBusProxy::new(&connection)
-            .await?
-            .receive_name_owner_changed()
-            .await
-    };
-    let mut changes = match changes.await {
-        Ok(changes) => changes,
-        Err(error) => {
-            eprintln!("Could not watch for programs leaving the bus: {error}");
-            return;
-        }
-    };
-    while let Some(signal) = changes.next().await {
-        let Ok(args) = signal.args() else {
-            continue;
-        };
-        if let (BusName::Unique(name), None) = (args.name(), args.new_owner().as_ref()) {
-            state.cookies().remove_owner(name);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn owner(name: &str) -> OwnedUniqueName {
-        UniqueName::try_from(name).unwrap().into()
-    }
-
-    #[test]
-    fn cookies_are_never_zero_and_never_reused_while_held() {
-        let mut cookies = Cookies {
-            next: u32::MAX - 1,
-            ..Default::default()
-        };
-        let a = cookies.add(owner(":1.1"), None);
-        let b = cookies.add(owner(":1.1"), None);
-        assert_eq!(a, u32::MAX);
-        assert_eq!(b, 1);
-        cookies.next = 0;
-        assert_eq!(cookies.add(owner(":1.2"), None), 2);
-    }
-
-    #[test]
-    fn releases_cookies_by_cookie_and_by_owner() {
-        let mut cookies = Cookies::default();
-        let a = cookies.add(owner(":1.1"), None);
-        let b = cookies.add(owner(":1.2"), None);
-        let c = cookies.add(owner(":1.2"), None);
-        assert!(cookies.remove(a));
-        assert!(!cookies.remove(a));
-        cookies.remove_owner(&UniqueName::try_from(":1.2").unwrap());
-        assert!(!cookies.remove(b));
-        assert!(!cookies.remove(c));
-        assert!(cookies.active.is_empty());
     }
 }

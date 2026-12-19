@@ -4,9 +4,9 @@
 use std::{sync::Arc, thread};
 
 use async_channel::{Receiver, Sender};
-use fluo_logind::{Request, ScreenLock};
+use fluo_logind::{Blocker, ManagerProxy, Request, ScreenLock, sleep_blockers};
 use futures_util::{StreamExt, stream};
-use zbus::{Connection, DBusError, fdo, names::BusName};
+use zbus::{Connection, DBusError, fdo, names::BusName, proxy::CacheProperties};
 
 use crate::proxies::{LauncherProxy, SessionManagerProxy};
 
@@ -31,10 +31,21 @@ pub enum Event {
         app_id: String,
         message: String,
     },
+    /// The applications that hold back logging out, when they change
+    LogoutBlockers(Vec<Blocker>),
+    /// Those that hold back switching users, when they change
+    SwitchUserBlockers(Vec<Blocker>),
+    /// Those whose locks keep the system from sleeping, when
+    /// [`Service::refresh_sleep_blockers`] finds that they changed
+    SleepBlockers(Vec<Blocker>),
+    /// A logout was called off; [`Event::LogoutBlockers`] told why before
+    LogoutBlocked,
 }
 
 enum Command {
     Logout,
+    ForceLogout,
+    RefreshSleepBlockers,
     LaunchApplication { app_id: String, uris: Vec<String> },
     LaunchAction { app_id: String, action: String },
     SetLockedHint(bool),
@@ -110,6 +121,17 @@ impl Service {
         self.send(Command::Logout)
     }
 
+    /// Asks fluo-session to end the session, whatever applications hold back
+    pub fn force_logout(&self) -> bool {
+        self.send(Command::ForceLogout)
+    }
+
+    /// Looks again at who keeps the system from sleeping. Without a login
+    /// session, there is no looking.
+    pub fn refresh_sleep_blockers(&self) -> bool {
+        self.send(Command::RefreshSleepBlockers)
+    }
+
     /// Asks fluo-session to start an application, which is reported as
     /// [`Event::LaunchFailed`] if it cannot
     pub fn launch_application(&self, app_id: &str, uris: &[String]) -> bool {
@@ -144,6 +166,8 @@ enum Input {
     Command(Command),
     Closed,
     Owner(fdo::NameOwnerChanged),
+    InhibitorsChanged,
+    LogoutBlocked,
 }
 
 struct Worker {
@@ -151,6 +175,11 @@ struct Worker {
     sink: Arc<Sink>,
     /// Without a login session, there is nothing to tell logind
     lock: Option<ScreenLock>,
+    /// logind, with a login session
+    logind: Option<ManagerProxy<'static>>,
+    logout_blockers: Vec<Blocker>,
+    switch_user_blockers: Vec<Blocker>,
+    sleep_blockers: Vec<Blocker>,
     listening: bool,
 }
 
@@ -162,6 +191,10 @@ async fn run(
     sink: Arc<Sink>,
 ) -> zbus::Result<()> {
     let dbus = fdo::DBusProxy::new(&session_bus).await?;
+    let manager = SessionManagerProxy::builder(&session_bus)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
     let mut inputs = stream::select_all([
         commands
             .map(Input::Command)
@@ -171,23 +204,38 @@ async fn run(
             .await?
             .map(Input::Owner)
             .boxed_local(),
+        manager
+            .receive_inhibitors_changed()
+            .await?
+            .map(|_| Input::InhibitorsChanged)
+            .boxed_local(),
+        manager
+            .receive_logout_blocked()
+            .await?
+            .map(|_| Input::LogoutBlocked)
+            .boxed_local(),
     ]);
 
     let mut worker = Worker {
         session_bus: session_bus.clone(),
         sink: sink.clone(),
         lock: None,
+        logind: None,
+        logout_blockers: Vec::new(),
+        switch_user_blockers: Vec::new(),
+        sleep_blockers: Vec::new(),
         listening: true,
     };
 
     // The watcher only reports changes, so ask once
     for name in [MANAGER_NAME, LAUNCHER_NAME] {
         if let Ok(owned) = dbus.name_has_owner(BusName::try_from(name)?).await {
-            worker.name_owned(name, owned);
+            worker.name_owned(name, owned).await;
         }
     }
 
     if let Some(id) = session_id.as_deref() {
+        worker.logind = ManagerProxy::new(&system_bus).await.ok();
         let requests = move |request| {
             sink(match request {
                 Request::Lock => Event::LockRequested,
@@ -206,12 +254,21 @@ async fn run(
     while let Some(input) = inputs.next().await {
         match input {
             Input::Closed => break,
+            Input::Command(Command::RefreshSleepBlockers) => {
+                worker.refresh_sleep_blockers().await;
+            }
             Input::Command(command) => worker.command(command),
             Input::Owner(signal) => {
                 if let Ok(args) = signal.args() {
                     let owned = args.new_owner().is_some();
-                    worker.name_owned(args.name().as_str(), owned);
+                    worker.name_owned(args.name().as_str(), owned).await;
                 }
+            }
+            Input::InhibitorsChanged => worker.refresh_inhibitors(true).await,
+            Input::LogoutBlocked => {
+                // The signals that say why may still be on their way
+                worker.refresh_inhibitors(true).await;
+                worker.emit(Event::LogoutBlocked);
             }
         }
         if !worker.listening {
@@ -222,11 +279,68 @@ async fn run(
 }
 
 impl Worker {
-    fn name_owned(&mut self, name: &str, owned: bool) {
+    async fn name_owned(&mut self, name: &str, owned: bool) {
         match name {
-            MANAGER_NAME => self.emit(Event::CanLogout(owned)),
+            MANAGER_NAME => {
+                self.emit(Event::CanLogout(owned));
+                self.refresh_inhibitors(owned).await;
+            }
             LAUNCHER_NAME => self.emit(Event::CanLaunch(owned)),
             _ => {}
+        }
+    }
+
+    /// Asks fluo-session, when it runs, who holds back logging out and
+    /// switching users
+    async fn refresh_inhibitors(&mut self, running: bool) {
+        const LOGOUT: u32 = 1;
+        const USER_SWITCH: u32 = 2;
+        let mut held = Vec::new();
+        if running {
+            let asked = async {
+                SessionManagerProxy::builder(&self.session_bus)
+                    .cache_properties(CacheProperties::No)
+                    .build()
+                    .await?
+                    .list_inhibitors()
+                    .await
+            };
+            match asked.await {
+                Ok(inhibitors) => held = inhibitors,
+                Err(error) => eprintln!("Could not list inhibitors: {}", description(&error)),
+            }
+        }
+        let holding = |flag: u32| -> Vec<Blocker> {
+            held.iter()
+                .filter(|(.., flags)| flags & flag != 0)
+                .map(|(who, why, _)| Blocker {
+                    who: who.clone(),
+                    why: why.clone(),
+                })
+                .collect()
+        };
+        let (logout, switch_user) = (holding(LOGOUT), holding(USER_SWITCH));
+        if logout != self.logout_blockers {
+            self.logout_blockers.clone_from(&logout);
+            self.emit(Event::LogoutBlockers(logout));
+        }
+        if switch_user != self.switch_user_blockers {
+            self.switch_user_blockers.clone_from(&switch_user);
+            self.emit(Event::SwitchUserBlockers(switch_user));
+        }
+    }
+
+    async fn refresh_sleep_blockers(&mut self) {
+        let Some(logind) = &self.logind else {
+            return;
+        };
+        match sleep_blockers(logind).await {
+            Ok(blockers) if blockers != self.sleep_blockers => {
+                self.sleep_blockers.clone_from(&blockers);
+                self.emit(Event::SleepBlockers(blockers));
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("Could not list inhibitors: {}", description(&error)),
         }
     }
 
@@ -237,17 +351,10 @@ impl Worker {
                     lock.set_locked_hint(locked);
                 }
             }
-            Command::Logout => {
-                let connection = self.session_bus.clone();
-                self.spawn(async move {
-                    let result =
-                        async { SessionManagerProxy::new(&connection).await?.logout().await }.await;
-                    if let Err(error) = result {
-                        eprintln!("Could not log out: {}", description(&error));
-                    }
-                    None
-                });
-            }
+            Command::Logout => self.log_out(false),
+            Command::ForceLogout => self.log_out(true),
+            // Waited for by the caller
+            Command::RefreshSleepBlockers => {}
             Command::LaunchApplication { app_id, uris } => {
                 let connection = self.session_bus.clone();
                 self.spawn(async move {
@@ -276,6 +383,25 @@ impl Worker {
                 });
             }
         }
+    }
+
+    fn log_out(&self, force: bool) {
+        let connection = self.session_bus.clone();
+        self.spawn(async move {
+            let result = async {
+                let manager = SessionManagerProxy::new(&connection).await?;
+                if force {
+                    manager.force_logout().await
+                } else {
+                    manager.logout().await
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!("Could not log out: {}", description(&error));
+            }
+            None
+        });
     }
 
     /// Runs a call without waiting for it, and reports its failure if it has one

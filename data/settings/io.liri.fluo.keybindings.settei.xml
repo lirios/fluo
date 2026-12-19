@@ -194,6 +194,16 @@
       </default>
       <summary>Tile window to the right half of the screen</summary>
     </key>
+    <key name="restore-shortcuts" type="stringlist">
+      <default>
+        <item>Super+Escape</item>
+      </default>
+      <summary>Restore the desktop's shortcuts</summary>
+      <description>
+        Takes the shortcuts back from an application that inhibits them, such
+        as a virtual machine or a remote desktop, or gives them to it again.
+      </description>
+    </key>
     <key name="toggle-shaded" type="stringlist">
       <default/>
       <summary>Toggle shaded state</summary>

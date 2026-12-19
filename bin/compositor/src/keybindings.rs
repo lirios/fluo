@@ -29,7 +29,9 @@ const SCHEMA: &str = "io.liri.fluo.keybindings";
 /// What the compositor does by itself
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    SwitchWindow { backwards: bool },
+    SwitchWindow {
+        backwards: bool,
+    },
     Close,
     ToggleMaximized,
     ToggleFullscreen,
@@ -38,6 +40,9 @@ pub(crate) enum Action {
     Minimize,
     TileLeft,
     TileRight,
+    /// Takes the shortcuts back from an application that inhibits them, or
+    /// gives them to it again
+    RestoreShortcuts,
 }
 
 /// Who acts on a shortcut
@@ -85,6 +90,7 @@ static BINDINGS: &[Binding] = &[
     compositor("minimize", Action::Minimize),
     compositor("tile-left", Action::TileLeft),
     compositor("tile-right", Action::TileRight),
+    compositor("restore-shortcuts", Action::RestoreShortcuts),
     shell("main-menu"),
     shell("lock-screen"),
     shell("power-off"),

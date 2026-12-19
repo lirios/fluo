@@ -59,5 +59,38 @@
         Possible values are "suspend", "hibernate", "lock" or "nothing".
       </description>
     </key>
+    <key name="idle-blank-delay" type="uint">
+      <default>300</default>
+      <summary>Blank the Screen When Idle</summary>
+      <description>
+        Seconds without input before the screen is turned off, or 0 to leave
+        it on. Applications that inhibit idling, such as video players, hold
+        this back, as they do locking and suspending.
+      </description>
+    </key>
+    <key name="idle-lock-delay" type="uint">
+      <default>300</default>
+      <summary>Lock the Screen When Idle</summary>
+      <description>
+        Seconds without input before the screen is locked, or 0 to leave it
+        unlocked.
+      </description>
+    </key>
+    <key name="idle-suspend-delay" type="uint">
+      <default>900</default>
+      <summary>Suspend When Idle on Battery</summary>
+      <description>
+        Seconds without input before the system suspends on battery power, or
+        0 to keep it awake.
+      </description>
+    </key>
+    <key name="idle-suspend-delay-on-ac" type="uint">
+      <default>0</default>
+      <summary>Suspend When Idle on AC</summary>
+      <description>
+        Seconds without input before the system suspends while connected to
+        the mains, or 0 to keep it awake.
+      </description>
+    </key>
   </schema>
 </schemalist>

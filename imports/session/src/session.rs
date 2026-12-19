@@ -6,8 +6,8 @@
 use core::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QString, QStringList};
-use fluo_session_client::{Event, Service};
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
+use fluo_session_client::{Blocker, Event, Service};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -16,6 +16,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
     }
 
     extern "RustQt" {
@@ -51,13 +53,58 @@ pub mod qobject {
             NOTIFY,
             FINAL
         )]
+        // The applications that hold back logging out, those that hold back
+        // switching users, and those that keep the system from sleeping, as
+        // lists of `{who, why}`
+        #[qproperty(
+            QVariant,
+            logout_blockers,
+            cxx_name = "logoutBlockers",
+            READ,
+            NOTIFY,
+            FINAL
+        )]
+        #[qproperty(
+            QVariant,
+            switch_user_blockers,
+            cxx_name = "switchUserBlockers",
+            READ,
+            NOTIFY,
+            FINAL
+        )]
+        #[qproperty(
+            QVariant,
+            sleep_blockers,
+            cxx_name = "sleepBlockers",
+            READ,
+            NOTIFY,
+            FINAL
+        )]
         type Session = super::SessionRust;
 
         #[cxx_name = "setLockedHint"]
         fn set_locked_hint(self: Pin<&mut Session>, locked: bool);
 
+        /// Ends the session, unless an application holds that back: then
+        /// `logoutBlocked` follows
         #[qinvokable]
         fn logout(self: Pin<&mut Session>);
+
+        /// Ends the session whatever applications hold back
+        #[qinvokable]
+        #[cxx_name = "forceLogout"]
+        fn force_logout(self: Pin<&mut Session>);
+
+        /// Looks again at who keeps the system from sleeping, which
+        /// `sleepBlockers` does not follow by itself
+        #[qinvokable]
+        #[cxx_name = "refreshSleepBlockers"]
+        fn refresh_sleep_blockers(self: Pin<&mut Session>);
+
+        /// A logout was called off; `logoutBlockers` says why
+        #[qsignal]
+        #[cxx_name = "logoutBlocked"]
+        fn logout_blocked(self: Pin<&mut Session>);
 
         /// `app_id` is a desktop file ID, with or without `.desktop`
         #[qinvokable]
@@ -92,13 +139,48 @@ pub mod qobject {
     impl cxx_qt::Threading for Session {}
 }
 
-#[derive(Default)]
 pub struct SessionRust {
     can_logout: bool,
     can_launch: bool,
     login_available: bool,
     locked_hint: bool,
+    logout_blockers: QVariant,
+    switch_user_blockers: QVariant,
+    sleep_blockers: QVariant,
     service: Option<Service>,
+}
+
+impl Default for SessionRust {
+    fn default() -> Self {
+        Self {
+            can_logout: false,
+            can_launch: false,
+            login_available: false,
+            locked_hint: false,
+            // Empty lists from the start
+            logout_blockers: blockers_variant(&[]),
+            switch_user_blockers: blockers_variant(&[]),
+            sleep_blockers: blockers_variant(&[]),
+            service: None,
+        }
+    }
+}
+
+fn blockers_variant(blockers: &[Blocker]) -> QVariant {
+    let mut list = QList::<QVariant>::default();
+    for blocker in blockers {
+        let mut map = QMap::<QMapPair_QString_QVariant>::default();
+        map.insert(
+            QString::from("who"),
+            QVariant::from(&QString::from(&blocker.who)),
+        );
+        map.insert(
+            QString::from("why"),
+            QVariant::from(&QString::from(&blocker.why)),
+        );
+        list.append(QVariant::from(&map));
+    }
+    QVariant::from(&list)
 }
 
 impl cxx_qt::Initialize for qobject::Session {
@@ -137,6 +219,18 @@ impl qobject::Session {
     fn logout(self: Pin<&mut Self>) {
         if let Some(service) = &self.rust().service {
             service.logout();
+        }
+    }
+
+    fn force_logout(self: Pin<&mut Self>) {
+        if let Some(service) = &self.rust().service {
+            service.force_logout();
+        }
+    }
+
+    fn refresh_sleep_blockers(self: Pin<&mut Self>) {
+        if let Some(service) = &self.rust().service {
+            service.refresh_sleep_blockers();
         }
     }
 
@@ -185,6 +279,20 @@ impl qobject::Session {
             Event::LoginAvailable(value) => {
                 update!(self, login_available, value, login_available_changed)
             }
+            // The service only reports changes
+            Event::LogoutBlockers(blockers) => {
+                self.as_mut().rust_mut().logout_blockers = blockers_variant(&blockers);
+                self.logout_blockers_changed();
+            }
+            Event::SwitchUserBlockers(blockers) => {
+                self.as_mut().rust_mut().switch_user_blockers = blockers_variant(&blockers);
+                self.switch_user_blockers_changed();
+            }
+            Event::SleepBlockers(blockers) => {
+                self.as_mut().rust_mut().sleep_blockers = blockers_variant(&blockers);
+                self.sleep_blockers_changed();
+            }
+            Event::LogoutBlocked => self.logout_blocked(),
             Event::LockRequested => self.lock_requested(),
             Event::UnlockRequested => self.unlock_requested(),
             Event::LaunchFailed { app_id, message } => {

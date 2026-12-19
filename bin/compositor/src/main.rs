@@ -4,6 +4,7 @@
 mod backend;
 mod cursor;
 mod handlers;
+mod idle;
 mod input;
 mod keybindings;
 mod logind;

@@ -114,10 +114,16 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         |runtime: &mut Runtime<GraphicsBackend>| runtime.aurora.is_locked(),
         runtime::stop,
     )?;
-    runtime::run(event_loop, runtime, |runtime| {
-        runtime.aurora.import_dmabufs(runtime.backend.renderer());
-        runtime.backend.window().request_redraw()
-    })
+    runtime::run(
+        event_loop,
+        runtime,
+        // The host desktop blanks, locks and suspends
+        |runtime| runtime.aurora.backend_requests.clear(),
+        |runtime| {
+            runtime.aurora.import_dmabufs(runtime.backend.renderer());
+            runtime.backend.window().request_redraw()
+        },
+    )
 }
 
 fn render(

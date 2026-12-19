@@ -161,3 +161,31 @@ fn ctrl_alt_backspace_ends_the_compositor() {
     assert!(harness.aurora.quit);
     assert!(!harness.client.recorded.keys.contains(&KEY_BACKSPACE));
 }
+
+#[test]
+fn an_application_can_inhibit_the_shortcuts_until_they_are_restored() {
+    let mut harness = Harness::new();
+    let (surface, window) = harness.open(false);
+    // Without an inhibitor the restoring keys are the application's
+    chord(&mut harness, &[KEY_META], KEY_ESC);
+    assert!(harness.client.recorded.keys.contains(&KEY_ESC));
+    harness.client.recorded.keys.clear();
+
+    let _inhibitor = harness.client.inhibit_shortcuts(&surface.surface);
+    harness.roundtrip();
+    assert_eq!(harness.client.recorded.inhibiting, [true]);
+    chord(&mut harness, &[KEY_META], KEY_UP);
+    assert_eq!(window.state().layout, Layout::Floating);
+    assert!(harness.client.recorded.keys.contains(&KEY_UP));
+
+    chord(&mut harness, &[KEY_META], KEY_ESC);
+    assert_eq!(harness.client.recorded.inhibiting, [true, false]);
+    assert!(!harness.client.recorded.keys.contains(&KEY_ESC));
+    chord(&mut harness, &[KEY_META], KEY_UP);
+    assert_eq!(window.state().layout, Layout::Maximized);
+
+    chord(&mut harness, &[KEY_META], KEY_ESC);
+    assert_eq!(harness.client.recorded.inhibiting, [true, false, true]);
+    chord(&mut harness, &[KEY_META], KEY_DOWN);
+    assert_eq!(window.state().layout, Layout::Maximized);
+}

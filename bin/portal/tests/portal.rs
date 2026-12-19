@@ -643,11 +643,16 @@ async fn inhibits_until_closed_or_the_caller_leaves() {
     )
     .await
     .unwrap();
+    // Sleep is held back without standing in the way of the user
     assert_eq!(
         *logind.calls.lock().unwrap(),
-        ["sleep:idle org.example.App Playing a video block"]
+        [
+            "idle org.example.App Playing a video block",
+            "sleep org.example.App Playing a video block-weak"
+        ]
     );
     assert!(held(&logind, 0));
+    assert!(held(&logind, 1));
     connection
         .call_method(
             Some(NAME),
@@ -659,6 +664,7 @@ async fn inhibits_until_closed_or_the_caller_leaves() {
         .await
         .unwrap();
     assert!(!held(&logind, 0));
+    assert!(!held(&logind, 1));
     let closed = connection
         .call_method(
             Some(NAME),
@@ -670,7 +676,8 @@ async fn inhibits_until_closed_or_the_caller_leaves() {
         .await;
     assert!(closed.is_err(), "the request is gone");
 
-    // Logging out has no lock to take, but the request still exists
+    // Logging out has no lock to take, and without fluo-session nothing to ask,
+    // but the request still exists
     let none = HashMap::<&str, Value>::new();
     call::<_, ()>(
         &connection,
@@ -680,7 +687,7 @@ async fn inhibits_until_closed_or_the_caller_leaves() {
     )
     .await
     .unwrap();
-    assert_eq!(logind.calls.lock().unwrap().len(), 1);
+    assert_eq!(logind.calls.lock().unwrap().len(), 2);
     connection
         .call_method(
             Some(NAME),
@@ -701,9 +708,61 @@ async fn inhibits_until_closed_or_the_caller_leaves() {
     )
     .await
     .unwrap();
-    assert!(held(&logind, 1));
+    assert!(held(&logind, 2));
     drop(caller);
-    eventually(|| !held(&logind, 1)).await;
+    eventually(|| !held(&logind, 2)).await;
+}
+
+#[tokio::test]
+async fn holds_back_logging_out_through_the_session() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    let manager = SessionManager::default();
+    let _session_bus = serve(
+        &fixture,
+        "io.liri.Fluo.SessionManager",
+        "/io/liri/Fluo/SessionManager",
+        manager.clone(),
+    )
+    .await;
+    fixture.start(&[]).await;
+    let connection = fixture.connect().await;
+
+    let options = HashMap::from([("reason", Value::from("Unsaved work"))]);
+    call::<_, ()>(
+        &connection,
+        INHIBIT,
+        "Inhibit",
+        &(handle("i1"), APP, "", 1u32 | 2, &options),
+    )
+    .await
+    .unwrap();
+    assert_eq!(manager.count("Inhibit org.example.App Unsaved work 3"), 1);
+    connection
+        .call_method(
+            Some(NAME),
+            handle("i1"),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manager.count("Uninhibit 7"), 1);
+
+    // A caller that leaves lets go too
+    let caller = fixture.connect().await;
+    call::<_, ()>(
+        &caller,
+        INHIBIT,
+        "Inhibit",
+        &(handle("i2"), APP, "", 1u32, &options),
+    )
+    .await
+    .unwrap();
+    drop(caller);
+    eventually(|| manager.count("Uninhibit 7") == 2).await;
 }
 
 #[tokio::test]
@@ -1146,24 +1205,35 @@ async fn state(states: &mut zbus::proxy::SignalStream<'_>, session: &ObjectPath<
 /// fluo-session, as far as asking before it ends goes
 #[derive(Clone, Default)]
 struct SessionManager {
-    calls: Arc<Mutex<Vec<&'static str>>>,
+    calls: Arc<Mutex<Vec<String>>>,
 }
 
 impl SessionManager {
     fn count(&self, call: &str) -> usize {
         let calls = self.calls.lock().unwrap();
-        calls.iter().filter(|made| **made == call).count()
+        calls.iter().filter(|made| *made == call).count()
     }
 }
 
 #[interface(name = "io.liri.Fluo.SessionManager")]
 impl SessionManager {
     fn register_client(&self) {
-        self.calls.lock().unwrap().push("RegisterClient");
+        self.calls.lock().unwrap().push("RegisterClient".into());
     }
 
     fn query_end_response(&self) {
-        self.calls.lock().unwrap().push("QueryEndResponse");
+        self.calls.lock().unwrap().push("QueryEndResponse".into());
+    }
+
+    fn inhibit(&self, app_id: String, reason: String, flags: u32) -> u32 {
+        let call = format!("Inhibit {app_id} {reason} {flags}");
+        self.calls.lock().unwrap().push(call);
+        7
+    }
+
+    fn uninhibit(&self, cookie: u32) {
+        let call = format!("Uninhibit {cookie}");
+        self.calls.lock().unwrap().push(call);
     }
 
     #[zbus(signal)]

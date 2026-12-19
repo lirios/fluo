@@ -16,6 +16,7 @@ use std::{
 use fluo_qml_tests::Qml;
 use zbus::{
     Connection, fdo, interface,
+    object_server::SignalEmitter,
     zvariant::{ObjectPath, OwnedFd, OwnedObjectPath},
 };
 
@@ -78,6 +79,12 @@ impl Manager {
             .push(fs::File::from(std::os::fd::OwnedFd::from(writer)));
         std::os::fd::OwnedFd::from(reader).into()
     }
+
+    fn list_inhibitors(&self) -> Vec<(String, String, String, String, u32, u32)> {
+        let lock = ["sleep", "Player", "Playing", "block-weak"].map(String::from);
+        let [what, who, why, mode] = lock;
+        vec![(what, who, why, mode, 1000, 1)]
+    }
 }
 
 struct Session(Calls);
@@ -96,6 +103,23 @@ impl SessionManager {
     fn logout(&self) {
         self.0.push("Logout");
     }
+
+    fn force_logout(&self) {
+        self.0.push("ForceLogout");
+    }
+
+    fn list_inhibitors(&self) -> Vec<(String, String, u32)> {
+        if !self.0.contains("held") {
+            return Vec::new();
+        }
+        vec![
+            ("org.example.Editor".into(), "Unsaved work".into(), 1),
+            ("org.example.Chat".into(), "In a call".into(), 2),
+        ]
+    }
+
+    #[zbus(signal)]
+    async fn logout_blocked(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 #[derive(Debug, zbus::DBusError)]
@@ -129,6 +153,7 @@ const MEMBERS: &str = r#"
     property int locks: 0
     property int unlocks: 0
     property var failures: []
+    property int blocked: 0
 
     readonly property Connections connections: Connections {
         target: root.session
@@ -136,6 +161,7 @@ const MEMBERS: &str = r#"
         function onLockRequested() { root.locks++; }
         function onUnlockRequested() { root.unlocks++; }
         function onLaunchFailed(appId) { root.failures = root.failures.concat(appId); }
+        function onLogoutBlocked() { root.blocked++; }
     }
 "#;
 
@@ -213,6 +239,29 @@ fn main() {
 
     qml.eval("session.logout()");
     qml.wait_until("the logout", || calls.contains("Logout"));
+
+    // An application calls off a logout, and the user goes on anyway
+    assert_eq!(qml.eval("session.logoutBlockers.length"), "0");
+    calls.push("held");
+    runtime.block_on(async {
+        let emitter = SignalEmitter::new(&_fluo, "/io/liri/Fluo/SessionManager").unwrap();
+        SessionManager::logout_blocked(&emitter).await.unwrap();
+    });
+    qml.wait_for("blocked", "1");
+    qml.wait_for(
+        "session.logoutBlockers.map(b => b.who + ': ' + b.why).join()",
+        "org.example.Editor: Unsaved work",
+    );
+    qml.wait_for(
+        "session.switchUserBlockers.map(b => b.who + ': ' + b.why).join()",
+        "org.example.Chat: In a call",
+    );
+    qml.eval("session.forceLogout()");
+    qml.wait_until("the forced logout", || calls.contains("ForceLogout"));
+
+    // It says who keeps the system awake
+    qml.eval("session.refreshSleepBlockers()");
+    qml.wait_for("session.sleepBlockers.map(b => b.who).join()", "Player");
 
     // It launches applications
     qml.eval("session.launchApplication('org.example.App', ['file:///tmp/a'])");

@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `org.freedesktop.impl.portal.Inhibit`: keeps the system awake for an
-//! application, with logind inhibitor locks, and tells it when the screen is
-//! locked or the session is about to end.
+//! application, with logind inhibitor locks, holds back logging out through
+//! fluo-session, and tells it when the screen is locked or the session is
+//! about to end.
 //!
 //! Each call exports an `org.freedesktop.impl.portal.Request` at its handle,
-//! and the lock lasts until `Close` is called on it, or until the caller,
-//! xdg-desktop-portal, leaves the bus.
+//! and what it holds back lasts until `Close` is called on it, or until the
+//! caller, xdg-desktop-portal, leaves the bus.
 //!
 //! Before it ends, fluo-session asks the backend, which asks the monitors
 //! (`CreateMonitor`) and answers once each of them has, with
-//! `QueryEndResponse`. Fluo cannot hold back logging out or switching users
-//! yet, so those flags are ignored.
+//! `QueryEndResponse`. An application that holds back logging out then calls
+//! off a logout.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,7 +22,8 @@ use std::{
 };
 
 use fluo_logind::{
-    AUTO_SESSION, Inhibitor, Login, ManagerProxy, Mode, SessionProxy, What, inhibit, system_manager,
+    AUTO_SESSION, Inhibitor, Login, ManagerProxy, Mode, SessionProxy, What, inhibit,
+    inhibit_weakly, system_manager,
 };
 use futures_util::{StreamExt, stream};
 use tokio::sync::OnceCell;
@@ -39,7 +41,10 @@ use crate::{
     portal::{Error, Options, OptionsExt, PATH, SUCCESS},
 };
 
-// Flags of Inhibit(); logging out (1) and switching users (2) have no lock
+// Flags of Inhibit(); fluo-session takes those for logging out and switching
+// users, and logind the others
+const LOGOUT: u32 = 1;
+const USER_SWITCH: u32 = 2;
 const SUSPEND: u32 = 4;
 const IDLE: u32 = 8;
 
@@ -57,6 +62,10 @@ trait SessionManager {
     fn register_client(&self) -> zbus::Result<()>;
 
     fn query_end_response(&self) -> zbus::Result<()>;
+
+    fn inhibit(&self, app_id: &str, reason: &str, flags: u32) -> zbus::Result<u32>;
+
+    fn uninhibit(&self, cookie: u32) -> zbus::Result<()>;
 
     #[zbus(signal)]
     fn session_state_changed(&self, state: u32) -> zbus::Result<()>;
@@ -200,6 +209,59 @@ impl Inhibit {
     async fn logind(&self) -> zbus::Result<&ManagerProxy<'static>> {
         self.logind.get_or_try_init(system_manager).await
     }
+
+    /// The locks of logind that `flags` ask for. Idle locks count against
+    /// everyone; sleep locks leave the user free to suspend.
+    async fn locks(&self, flags: u32, who: &str, why: &str) -> zbus::Result<Vec<Inhibitor>> {
+        let mut locks = Vec::new();
+        if flags & IDLE != 0 {
+            let manager = self.logind().await?;
+            locks.push(inhibit(manager, What::IDLE, who, why, Mode::Block).await?);
+        }
+        if flags & SUSPEND != 0 {
+            let manager = self.logind().await?;
+            locks.push(inhibit_weakly(manager, What::SLEEP, who, why).await?);
+        }
+        Ok(locks)
+    }
+}
+
+/// Holds back logging out or switching users, if fluo-session runs
+async fn inhibit_session(
+    connection: &Connection,
+    app_id: &str,
+    reason: &str,
+    flags: u32,
+) -> Option<u32> {
+    let asked = async {
+        SessionManagerProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .inhibit(app_id, reason, flags)
+            .await
+    };
+    asked
+        .await
+        .inspect_err(|error| eprintln!("Cannot hold back the end of the session: {error}"))
+        .ok()
+}
+
+async fn uninhibit_session(connection: &Connection, cookie: Option<u32>) {
+    let Some(cookie) = cookie else {
+        return;
+    };
+    let asked = async {
+        SessionManagerProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?
+            .uninhibit(cookie)
+            .await
+    };
+    if let Err(error) = asked.await {
+        eprintln!("Could not stop holding back the end of the session: {error}");
+    }
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Inhibit")]
@@ -222,28 +284,36 @@ impl Inhibit {
             .ok_or_else(|| Error::Failed("the caller has no name".into()))?
             .to_owned()
             .into();
-        let what = what(flags);
-        let inhibitor = if what.is_empty() {
+        let who = if app_id.is_empty() {
+            "Unknown application"
+        } else {
+            app_id
+        };
+        let why = options
+            .string("reason")
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("Asked by the application");
+        // First, so that it comes before the answer to a query end
+        let held = flags & (LOGOUT | USER_SWITCH);
+        let cookie = if held == 0 {
             None
         } else {
-            let who = if app_id.is_empty() {
-                "Unknown application"
-            } else {
-                app_id
-            };
-            let why = options
-                .string("reason")
-                .filter(|reason| !reason.is_empty())
-                .unwrap_or("Asked by the application");
-            let manager = self.logind().await?;
-            Some(inhibit(manager, what, who, why, Mode::Block).await?)
+            inhibit_session(connection, who, why, held).await
+        };
+        let locks = match self.locks(flags, who, why).await {
+            Ok(locks) => locks,
+            Err(error) => {
+                uninhibit_session(connection, cookie).await;
+                return Err(error.into());
+            }
         };
         let path = OwnedObjectPath::from(handle.to_owned());
         let request = Request {
-            inhibitor: Mutex::new(inhibitor),
+            held: Mutex::new(Held { locks, cookie }),
             requests: self.requests.clone(),
         };
         if !server.at(&path, request).await? {
+            uninhibit_session(connection, cookie).await;
             return Err(Error::Failed(format!("{path} is in use")));
         }
         lock(&self.requests).insert(path, owner);
@@ -492,22 +562,28 @@ impl Monitor {
     }
 }
 
-/// What logind holds back for `flags`
-fn what(flags: u32) -> What {
-    let mut what = What::empty();
-    if flags & SUSPEND != 0 {
-        what |= What::SLEEP;
-    }
-    if flags & IDLE != 0 {
-        what |= What::IDLE;
-    }
-    what
+/// What one request holds back
+#[derive(Default)]
+struct Held {
+    /// Released when dropped
+    locks: Vec<Inhibitor>,
+    /// Of fluo-session's inhibitor
+    cookie: Option<u32>,
 }
 
 /// One inhibition, until it is closed
 struct Request {
-    inhibitor: Mutex<Option<Inhibitor>>,
+    held: Mutex<Held>,
     requests: Requests,
+}
+
+impl Request {
+    async fn release(&self, connection: &Connection) {
+        let Held { locks, cookie } =
+            std::mem::take(&mut *self.held.lock().unwrap_or_else(|error| error.into_inner()));
+        drop(locks);
+        uninhibit_session(connection, cookie).await;
+    }
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Request")]
@@ -519,10 +595,7 @@ impl Request {
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(), Error> {
         frontend::check(connection, &header).await?;
-        self.inhibitor
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
+        self.release(connection).await;
         if let Some(path) = header.path() {
             let path = OwnedObjectPath::from(path.to_owned());
             lock(&self.requests).remove(&path);
@@ -562,6 +635,9 @@ pub(crate) async fn release_when_gone(
             continue;
         };
         for path in take(&requests, name.as_str()) {
+            if let Ok(request) = server.interface::<_, Request>(&path).await {
+                request.get().await.release(&connection).await;
+            }
             if let Err(error) = server.remove::<Request, _>(&path).await {
                 eprintln!("Could not release {path}: {error}");
             }
@@ -593,9 +669,6 @@ fn take(requests: &Requests, owner: &str) -> Vec<OwnedObjectPath> {
 mod tests {
     use super::*;
 
-    const LOGOUT: u32 = 1;
-    const USER_SWITCH: u32 = 2;
-
     #[test]
     fn answers_once_when_every_monitor_has() {
         let path = |name| OwnedObjectPath::try_from(name).unwrap();
@@ -610,13 +683,5 @@ mod tests {
 
         status.waiting = Some(HashSet::new());
         assert!(status.answered(None));
-    }
-
-    #[test]
-    fn maps_flags_to_logind_locks() {
-        assert_eq!(what(SUSPEND), What::SLEEP);
-        assert_eq!(what(IDLE), What::IDLE);
-        assert_eq!(what(SUSPEND | IDLE | LOGOUT), What::SLEEP | What::IDLE);
-        assert!(what(LOGOUT | USER_SWITCH).is_empty());
     }
 }

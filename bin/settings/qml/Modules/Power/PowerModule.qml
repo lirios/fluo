@@ -28,12 +28,56 @@ ModulePage {
         }
     ]
 
+    // Seconds of the idle delays, and the choice of never
+    readonly property var idleDelays: [60, 120, 300, 600, 900, 1800, 3600].map(seconds => ({
+                value: seconds,
+                text: qsTr("%n minute(s)", "", seconds / 60)
+            })).concat([
+        {
+            value: 0,
+            text: qsTr("Never")
+        }
+    ])
+
     title: qsTr("Power")
 
     Settings {
         id: settings
 
         schema: "io.liri.fluo.power"
+    }
+
+    SettingsGroup {
+        width: parent.width
+        title: qsTr("When idle")
+
+        ComboRow {
+            text: qsTr("Turn the screen off after")
+            value: settings.idleBlankDelay
+            options: page.idleDelays
+            onChosen: value => settings.idleBlankDelay = value
+        }
+
+        ComboRow {
+            text: qsTr("Lock the screen after")
+            value: settings.idleLockDelay
+            options: page.idleDelays
+            onChosen: value => settings.idleLockDelay = value
+        }
+
+        ComboRow {
+            text: qsTr("Suspend on battery after")
+            value: settings.idleSuspendDelay
+            options: page.idleDelays
+            onChosen: value => settings.idleSuspendDelay = value
+        }
+
+        ComboRow {
+            text: qsTr("Suspend while plugged in after")
+            value: settings.idleSuspendDelayOnAc
+            options: page.idleDelays
+            onChosen: value => settings.idleSuspendDelayOnAc = value
+        }
     }
 
     SettingsGroup {

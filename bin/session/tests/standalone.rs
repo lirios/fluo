@@ -70,6 +70,121 @@ async fn asks_its_clients_before_it_ends() {
 }
 
 #[tokio::test]
+async fn an_application_can_call_off_a_logout() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let connection = fixture.bus.connect().await;
+    let mut session = fixture.session(&["--no-systemd"]);
+    wait_for_name(&connection, MANAGER).await;
+    fixture.env_of("autostart.env").await;
+    let (manager, mut states) = client(&fixture).await;
+    let mut blocked = manager.receive_signal("LogoutBlocked").await.unwrap();
+
+    // As an application does when it hears that the session is about to end
+    assert!(fixture.logout().await.success());
+    assert_eq!(next_state(&mut states).await, 2);
+    let cookie: u32 = manager
+        .call("Inhibit", &("org.example.Editor", "Unsaved work", 1u32))
+        .await
+        .unwrap();
+    manager
+        .call::<_, _, ()>("QueryEndResponse", &())
+        .await
+        .unwrap();
+    assert_eq!(next_state(&mut states).await, 1);
+    tokio::time::timeout(Duration::from_secs(10), blocked.next())
+        .await
+        .expect("no LogoutBlocked")
+        .unwrap();
+    assert!(session.try_wait().unwrap().is_none());
+    assert!(fixture.log().is_empty(), "{:?}", fixture.log());
+
+    let held: Vec<(String, String, u32)> = manager.call("ListInhibitors", &()).await.unwrap();
+    assert_eq!(
+        held,
+        [("org.example.Editor".into(), "Unsaved work".into(), 1)]
+    );
+    manager
+        .call::<_, _, ()>("Uninhibit", &(cookie,))
+        .await
+        .unwrap();
+    let held: Vec<(String, String, u32)> = manager.call("ListInhibitors", &()).await.unwrap();
+    assert!(held.is_empty());
+
+    // The user goes on anyway
+    let _: u32 = manager
+        .call("Inhibit", &("org.example.Editor", "Unsaved work", 1u32))
+        .await
+        .unwrap();
+    manager.call::<_, _, ()>("ForceLogout", &()).await.unwrap();
+    assert_eq!(next_state(&mut states).await, 2);
+    manager
+        .call::<_, _, ()>("QueryEndResponse", &())
+        .await
+        .unwrap();
+    assert_eq!(next_state(&mut states).await, 3);
+    assert!(wait_for_exit(&mut session).await.success());
+}
+
+#[tokio::test]
+async fn serves_power_management_inhibitors() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let connection = fixture.bus.connect().await;
+    let mut session = fixture.session(&["--no-systemd"]);
+    let name = "org.freedesktop.PowerManagement.Inhibit";
+    wait_for_name(&connection, name).await;
+    let inhibit = Proxy::new(
+        &connection,
+        "org.freedesktop.PowerManagement",
+        "/org/freedesktop/PowerManagement/Inhibit",
+        name,
+    )
+    .await
+    .unwrap();
+    let mut changes = inhibit.receive_signal("HasInhibitChanged").await.unwrap();
+    let mut changed = async || {
+        let signal = tokio::time::timeout(Duration::from_secs(10), changes.next())
+            .await
+            .expect("no signal came")
+            .unwrap();
+        signal.body().deserialize::<bool>().unwrap()
+    };
+
+    // Held by a program that then leaves the bus
+    let other = fixture.bus.connect().await;
+    let leaving = Proxy::new(&other, name, inhibit.path().clone(), name)
+        .await
+        .unwrap();
+    let _: u32 = leaving
+        .call("Inhibit", &("Player", "Playing"))
+        .await
+        .unwrap();
+    assert!(changed().await);
+    assert!(inhibit.call::<_, _, bool>("HasInhibit", &()).await.unwrap());
+    drop(leaving);
+    drop(other);
+    assert!(!changed().await);
+
+    let cookie: u32 = inhibit
+        .call("Inhibit", &("Player", "Playing"))
+        .await
+        .unwrap();
+    assert!(changed().await);
+    inhibit
+        .call::<_, _, ()>("UnInhibit", &(cookie,))
+        .await
+        .unwrap();
+    assert!(!changed().await);
+    assert!(!inhibit.call::<_, _, bool>("HasInhibit", &()).await.unwrap());
+
+    assert!(fixture.logout().await.success());
+    assert!(wait_for_exit(&mut session).await.success());
+}
+
+#[tokio::test]
 async fn ends_without_a_client_that_does_not_answer() {
     let Some(fixture) = Fixture::new() else {
         return;

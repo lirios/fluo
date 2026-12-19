@@ -30,7 +30,7 @@ The pages need Fluid's `ListItem` with `first`, `last` and `highlighted`.
 | `display` | Display brightness | `Fluo.Services.Brightness` |
 | `keyboard` | Layouts and key repeat | `io.liri.fluo.peripherals.keyboard` and XKB's `evdev.lst` |
 | `pointer` | Mouse and touchpad | `io.liri.fluo.peripherals.mouse` and `.touchpad` |
-| `power` | Power button and lid | `io.liri.fluo.power`, `Fluo.Services.Computer` |
+| `power` | Idling, power button and lid | `io.liri.fluo.power`, `Fluo.Services.Computer` |
 | `users` | [User accounts](#users) | `Fluo.Services.AccountsService`, `Fluo.Services.Polkit` |
 | `about` | This device | Qt's `SystemInformation` |
 

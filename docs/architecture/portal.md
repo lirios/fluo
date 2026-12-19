@@ -99,7 +99,7 @@ Every object is at `/org/freedesktop/portal/desktop`. Errors are
 | `Background` | | The compositor's `wlr-foreign-toplevel-management` and a dialog of the shell's |
 | `DynamicLauncher` | 1 | A dialog of the shell's |
 | `Email` | | MIME associations and `io.liri.Fluo.Launcher` |
-| `Inhibit` | | logind inhibitor locks and the session's `LockedHint` |
+| `Inhibit` | | logind inhibitor locks, fluo-session and the session's `LockedHint` |
 | `Lockdown` | | Settei |
 | `Notification` | 2 | The shell's `org.freedesktop.Notifications` |
 | `Settings` | 1 | Settei |
@@ -224,17 +224,20 @@ bus.
 
 ### Inhibit
 
-**`Inhibit`** takes one logind lock in `block` mode, through `fluo-logind`:
+**`Inhibit`** takes logind locks, through `fluo-logind`, and holds back the end
+of the session:
 
-- flag 4 (suspend) becomes `sleep`, and flag 8 (idle) becomes `idle`
-- *who* is the application ID, and *why* is the `reason` option
+| Flag | Becomes |
+| --- | --- |
+| 1, logging out, and 2, switching users | An inhibitor of fluo-session's: see [holding back a logout](session.md#holding-back-a-logout). Without fluo-session it is ignored |
+| 4, suspend | A `sleep` [weak lock](session.md#locking) |
+| 8, idle | An `idle` lock in `block` mode |
 
-Logging out (1) and switching users (2) have no lock in Fluo, so those flags
-are ignored.
+*Who* is the application ID, and *why* is the `reason` option.
 
 **The request:** each call exports `org.freedesktop.impl.portal.Request` at
-its handle. `Close` releases the lock and removes the object. If the caller,
-xdg-desktop-portal, leaves the bus without closing, its locks are released
+its handle. `Close` releases what it holds and removes the object. If the
+caller, xdg-desktop-portal, leaves the bus without closing, that is released
 too.
 
 **`CreateMonitor`** exports `org.freedesktop.impl.portal.Session` at the
@@ -520,5 +523,4 @@ tested without a session is the dialogs themselves.
   wait under it.
 - **`AppChooser`** returns no activation token, so the chosen application may
   not come to the front.
-- **Inhibit** cannot hold back logging out or switching users.
 - **Email** ignores `activation_token`, because the launcher takes none.

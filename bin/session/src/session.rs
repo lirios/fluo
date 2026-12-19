@@ -34,6 +34,7 @@ use crate::{
     locale::Locale,
     logind::Logind,
     manager::{self, Clients, Manager},
+    powermanagement,
     process::Kind,
     screensaver,
     systemd::{self, Systemd},
@@ -56,7 +57,9 @@ pub(crate) struct Options {
 }
 
 pub(crate) enum Event {
+    /// Logging out, which applications may hold back
     Logout,
+    ForceLogout,
     SystemShutdown,
     TargetStopped,
 }
@@ -178,6 +181,9 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     if let Err(error) = screensaver::serve(&bus, logind.as_ref()).await {
         eprintln!("Could not provide {}: {error}", screensaver::NAME);
     }
+    if let Err(error) = powermanagement::serve(&bus, logind.as_ref()).await {
+        eprintln!("Could not provide {}: {error}", powermanagement::INTERFACE);
+    }
 
     let (mut compositor, mut compositor_vars) =
         match compositor::spawn(&state.env(), &options.compositor_args) {
@@ -190,6 +196,8 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
 
     // The compositor first, then everything that needs it
     let mut outcome = None;
+    // Whether the clients were asked already, and nothing is in the way
+    let mut asked = false;
     let mut display_from_compositor = false;
     // Closed without telling: wait for the compositor to exit, or the deadline
     let mut pipe_closed = false;
@@ -247,7 +255,19 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
                 _ = signals.recv() => break Outcome::Stop,
                 Some(event) = events.recv() => {
                     match event {
-                        Event::Logout => println!("Logging out"),
+                        Event::Logout => {
+                            println!("Logging out");
+                            let cut_short =
+                                query_end(&bus, &clients, &mut signals, &mut compositor).await;
+                            if !cut_short && clients.inhibits_logout() {
+                                println!("An application holds back the logout");
+                                manager::announce(&bus, manager::RUNNING).await;
+                                manager::announce_blocked(&bus).await;
+                                continue;
+                            }
+                            asked = true;
+                        }
+                        Event::ForceLogout => println!("Logging out"),
                         Event::SystemShutdown => println!("The system is shutting down"),
                         Event::TargetStopped => {
                             println!("{} stopped", systemd::SESSION_TARGET);
@@ -269,7 +289,7 @@ pub(crate) async fn run(mut env: Environment, options: Options) -> ExitCode {
     }
 
     let outcome = outcome.unwrap_or(Outcome::Stop);
-    if matches!(outcome, Outcome::Stop) {
+    if matches!(outcome, Outcome::Stop) && !asked {
         query_end(&bus, &clients, &mut signals, &mut compositor).await;
     }
     manager::announce(&bus, manager::ENDING).await;
@@ -304,22 +324,24 @@ fn release(logind: &mut Option<Logind>) {
 }
 
 /// Tells the clients the session is about to end, and gives them a moment to
-/// save before it does. Another signal, or the compositor exiting, cuts it short.
+/// save before it does. Another signal, or the compositor exiting, cuts it
+/// short, and then it returns true: the session ends whatever holds it back.
 async fn query_end(
     bus: &Connection,
     clients: &Clients,
     signals: &mut Signals,
     compositor: &mut compositor::Compositor,
-) {
+) -> bool {
     clients.ask();
     manager::announce(bus, manager::QUERY_END).await;
     tokio::select! {
-        _ = clients.answered() => {}
+        _ = clients.answered() => false,
         _ = tokio::time::sleep(QUERY_END_TIMEOUT) => {
             eprintln!("Not waiting longer for the clients to answer");
+            false
         }
-        _ = signals.recv() => {}
-        _ = compositor.wait() => {}
+        _ = signals.recv() => true,
+        _ = compositor.wait() => true,
     }
 }
 

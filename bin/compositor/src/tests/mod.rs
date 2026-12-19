@@ -4,6 +4,7 @@
 //! Window management driven by a real client and synthetic input, without rendering.
 
 mod client;
+mod idle;
 mod input;
 mod keyboard;
 mod session_lock;
@@ -41,6 +42,7 @@ use crate::{
 };
 
 const LEFT: u32 = 0x110;
+const KEY_ESC: u32 = 1;
 const KEY_BACKSPACE: u32 = 14;
 const KEY_TAB: u32 = 15;
 const KEY_Q: u32 = 16;

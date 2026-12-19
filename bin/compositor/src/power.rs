@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the power keys and the lid do, from the `io.liri.fluo.power` settings.
-//! See docs/architecture/compositor.md.
+//! What the power keys and the lid do, and what happens to a user who stays
+//! away, from the `io.liri.fluo.power` settings. See
+//! docs/architecture/compositor.md.
 
 use std::{
     fs,
@@ -15,7 +16,7 @@ use fluo_logind::power::Action;
 use settei::{backends::Watch, engine::SettingsEngine, value::Value};
 use smithay::reexports::calloop::channel::{self, Channel};
 
-use crate::{input::PowerKey, logind::Request};
+use crate::{idle::Stage, input::PowerKey, logind::Request};
 
 const SCHEMA: &str = "io.liri.fluo.power";
 
@@ -28,6 +29,13 @@ pub(crate) const POWER_MENU_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long the power button is held down to be a long press, as in logind
 pub(crate) const LONG_PRESS: Duration = Duration::from_secs(5);
+
+/// When the session counts as idle if neither the screen blanks nor locks
+const IDLE_HINT_DELAY: Duration = Duration::from_secs(300);
+
+/// How long until looking again whether to suspend, when something was in the
+/// way
+pub(crate) const SUSPEND_RETRY: Duration = Duration::from_secs(60);
 
 /// What pressing the power button does
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,13 +133,19 @@ pub(crate) enum PowerPress {
     Wait { short: Option<Act>, long: Request },
 }
 
-/// What the keys and the lid do, as the settings say
+/// What the keys and the lid do, and what happens to a user who stays away,
+/// as the settings say
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Policy {
     power_button: PowerButton,
     power_long_press: LongPress,
     lid_close: LidClose,
     lid_close_on_ac: LidClose,
+    /// None for never, as for the other delays
+    blank_after: Option<Duration>,
+    lock_after: Option<Duration>,
+    suspend_after: Option<Duration>,
+    suspend_after_on_ac: Option<Duration>,
 }
 
 impl Policy {
@@ -151,12 +165,72 @@ impl Policy {
                 Err(error) => Err(format!("{key}: {error}")),
             }
         }
+        fn delay(engine: &SettingsEngine, key: &str) -> Result<Option<Duration>, String> {
+            match engine.get(key) {
+                Ok(Value::Uint32(seconds)) => {
+                    Ok((seconds > 0).then(|| Duration::from_secs(seconds.into())))
+                }
+                Ok(_) => Err(format!("{key}: not an unsigned number")),
+                Err(error) => Err(format!("{key}: {error}")),
+            }
+        }
         Ok(Policy {
+            blank_after: delay(engine, "idle-blank-delay")?,
+            lock_after: delay(engine, "idle-lock-delay")?,
+            suspend_after: delay(engine, "idle-suspend-delay")?,
+            suspend_after_on_ac: delay(engine, "idle-suspend-delay-on-ac")?,
             power_button: nick(engine, "power-button-action", PowerButton::parse)?,
             power_long_press: nick(engine, "power-button-long-press-action", LongPress::parse)?,
             lid_close: nick(engine, "lid-close-action", LidClose::parse)?,
             lid_close_on_ac: nick(engine, "lid-close-action-on-ac", LidClose::parse)?,
         })
+    }
+
+    /// How long the user stays away before each stage. Without `lock`, as
+    /// for the greeter, the screen is never locked.
+    pub(crate) fn stages(&self, lock: bool) -> Vec<(Stage, Duration)> {
+        let lock_after = self.lock_after.filter(|_| lock);
+        // The session is idle once something happens to the screen
+        let hint = [self.blank_after, lock_after]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(IDLE_HINT_DELAY);
+        // Looked at again when due, as the power source may have changed
+        let suspend = [self.suspend_after, self.suspend_after_on_ac]
+            .into_iter()
+            .flatten()
+            .min();
+        [
+            (Stage::Hint, Some(hint)),
+            (Stage::Lock, lock_after),
+            (Stage::Blank, self.blank_after),
+            (Stage::Suspend, suspend),
+        ]
+        .into_iter()
+        .filter_map(|(stage, after)| Some((stage, after?)))
+        .collect()
+    }
+
+    /// Whether to suspend a user who has been away for `idle_for`, or else how
+    /// long to wait before asking again. A lock that keeps the system from
+    /// sleeping is respected, even one that would not stop the user.
+    pub(crate) fn idle_suspend(
+        &self,
+        on_ac: bool,
+        idle_for: Duration,
+        sleep_blocked: bool,
+    ) -> Result<(), Duration> {
+        let after = if on_ac {
+            self.suspend_after_on_ac
+        } else {
+            self.suspend_after
+        };
+        match after {
+            Some(after) if idle_for < after => Err((after - idle_for).min(SUSPEND_RETRY)),
+            Some(_) if !sleep_blocked => Ok(()),
+            _ => Err(SUSPEND_RETRY),
+        }
     }
 
     /// What a key does. Suspend and hibernate keys do what they say.
@@ -304,7 +378,79 @@ mod tests {
                 power_long_press: LongPress::Nothing,
                 lid_close: LidClose::Suspend,
                 lid_close_on_ac: LidClose::Suspend,
+                blank_after: seconds(300),
+                lock_after: seconds(300),
+                suspend_after: seconds(900),
+                suspend_after_on_ac: None,
             }
+        );
+    }
+
+    fn seconds(seconds: u64) -> Option<Duration> {
+        Some(Duration::from_secs(seconds))
+    }
+
+    fn delays(blank: u32, lock: u32, battery: u32, ac: u32) -> Policy {
+        let (engine, _) = engine();
+        for (key, value) in [
+            ("idle-blank-delay", blank),
+            ("idle-lock-delay", lock),
+            ("idle-suspend-delay", battery),
+            ("idle-suspend-delay-on-ac", ac),
+        ] {
+            engine.set(key, &Value::Uint32(value)).unwrap();
+        }
+        Policy::read(&engine).unwrap()
+    }
+
+    #[test]
+    fn the_delays_say_what_happens_when() {
+        let at = |seconds| Duration::from_secs(seconds);
+        assert_eq!(
+            delays(600, 120, 900, 1800).stages(true),
+            [
+                (Stage::Hint, at(120)),
+                (Stage::Lock, at(120)),
+                (Stage::Blank, at(600)),
+                (Stage::Suspend, at(900)),
+            ]
+        );
+        // The greeter does not lock
+        assert_eq!(
+            delays(600, 120, 0, 0).stages(false),
+            [(Stage::Hint, at(600)), (Stage::Blank, at(600))]
+        );
+        // With nothing to do, the session still becomes idle
+        assert_eq!(
+            delays(0, 0, 0, 0).stages(true),
+            [(Stage::Hint, IDLE_HINT_DELAY)]
+        );
+        assert_eq!(
+            delays(0, 0, 0, 60).stages(true).last(),
+            Some(&(Stage::Suspend, at(60)))
+        );
+    }
+
+    #[test]
+    fn suspending_when_idle_follows_the_power_source_and_the_locks() {
+        let policy = delays(0, 0, 100, 1000);
+        let at = |seconds| Duration::from_secs(seconds);
+        assert_eq!(policy.idle_suspend(false, at(100), false), Ok(()));
+        assert_eq!(
+            policy.idle_suspend(false, at(100), true),
+            Err(SUSPEND_RETRY)
+        );
+        assert_eq!(
+            policy.idle_suspend(true, at(100), false),
+            Err(SUSPEND_RETRY)
+        );
+        assert_eq!(policy.idle_suspend(true, at(990), false), Err(at(10)));
+        assert_eq!(policy.idle_suspend(true, at(1000), false), Ok(()));
+        // Never on this source, which may change
+        let policy = delays(0, 0, 100, 0);
+        assert_eq!(
+            policy.idle_suspend(true, at(5000), false),
+            Err(SUSPEND_RETRY)
         );
     }
 
@@ -336,6 +482,7 @@ mod tests {
                 power_long_press: LongPress::Hibernate,
                 lid_close: LidClose::Hibernate,
                 lid_close_on_ac: LidClose::Lock,
+                ..defaults()
             }
         );
     }

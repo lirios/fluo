@@ -22,6 +22,8 @@ use zbus::{
 };
 
 const SESSION_PATH: &str = "/org/freedesktop/login1/session/_31";
+/// An application that asks for a lock and leaves without waiting
+const LEAVER: &str = "org.example.Leaver";
 
 /// The write ends of the inhibitor pipes, to see when the session lets go
 type Inhibitors = Arc<Mutex<Vec<(String, std::fs::File)>>>;
@@ -47,9 +49,13 @@ impl Manager {
         OwnedObjectPath::try_from(SESSION_PATH).unwrap()
     }
 
-    fn inhibit(&self, what: String, _who: String, _why: String, mode: String) -> OwnedFd {
+    async fn inhibit(&self, what: String, who: String, _why: String, mode: String) -> OwnedFd {
         let call = format!("Inhibit {what} {mode}");
         self.calls.push(call.clone());
+        // Long enough for that caller to be gone before it has the lock
+        if who == LEAVER {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
         let (reader, writer) = std::io::pipe().unwrap();
         let writer = std::fs::File::from(std::os::fd::OwnedFd::from(writer));
         self.inhibitors.lock().unwrap().push((call, writer));
@@ -283,6 +289,67 @@ async fn an_unknown_session_is_not_fatal() {
     fixture.env_of("autostart.env").await;
 
     assert!(calls.position("Inhibit").is_none());
+    assert!(fixture.logout().await.success());
+    assert!(wait_for_exit(&mut session).await.success());
+}
+
+#[tokio::test]
+async fn keeps_no_lock_for_a_program_that_left_before_it_had_it() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let (_logind, calls, inhibitors) = logind(&fixture).await;
+    let connection = fixture.bus.connect().await;
+    let mut session = fixture.session(&["--no-systemd"]);
+    wait_for_name(&connection, MANAGER).await;
+
+    for (name, path, lock) in [
+        (
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+            "Inhibit idle block",
+        ),
+        (
+            "org.freedesktop.PowerManagement.Inhibit",
+            "/org/freedesktop/PowerManagement/Inhibit",
+            "Inhibit sleep block-weak",
+        ),
+    ] {
+        wait_for_name(&connection, name).await;
+        let leaver = fixture.bus.connect().await;
+        let call = zbus::Message::method_call(path, "Inhibit")
+            .unwrap()
+            .destination(name)
+            .unwrap()
+            .interface(name)
+            .unwrap()
+            .with_flags(zbus::message::Flags::NoReplyExpected)
+            .unwrap()
+            .build(&(LEAVER, "Leaving"))
+            .unwrap();
+        leaver.send(&call).await.unwrap();
+        calls.wait_for(lock).await;
+        leaver.close().await.unwrap();
+
+        let released = async {
+            loop {
+                let released = inhibitors
+                    .lock()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|(call, _)| call == lock)
+                    .is_some_and(|(_, file)| !held(file));
+                if released {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), released)
+            .await
+            .unwrap_or_else(|_| panic!("{lock} is still held"));
+    }
+
     assert!(fixture.logout().await.success());
     assert!(wait_for_exit(&mut session).await.success());
 }

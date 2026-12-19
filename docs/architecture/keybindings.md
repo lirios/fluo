@@ -26,6 +26,7 @@ the others, through [the shell link](shell-link.md).
 | Super+L | Lock the screen |
 | Ctrl+Alt+Delete | Power off, after asking |
 | Volume and media keys | Volume and media players |
+| Super+Escape | Restore the shortcuts that an application [inhibits](compositor.md#shortcuts-of-applications) |
 | Ctrl+Alt+Backspace | End the session at once |
 
 All but Ctrl+Alt+Backspace can be changed in the settings. When Fluo runs
@@ -60,7 +61,7 @@ applications.
 
 | Keys | Acted on by |
 | --- | --- |
-| `switch-windows`, `switch-windows-backward`, `close`, `toggle-maximized`, `toggle-fullscreen`, `maximize`, `unmaximize`, `minimize`, `tile-left`, `tile-right` | The compositor |
+| `switch-windows`, `switch-windows-backward`, `close`, `toggle-maximized`, `toggle-fullscreen`, `maximize`, `unmaximize`, `minimize`, `tile-left`, `tile-right`, `restore-shortcuts` | The compositor |
 | `main-menu`, `lock-screen`, `power-off`, `volume-mute`, `volume-up`, `volume-down`, `media-play`, `media-previous`, `media-next` | The shell |
 
 To add one, list it in `BINDINGS` in `keybindings.rs`, with what acts on it.
@@ -104,6 +105,8 @@ These are not settings, so that they cannot be lost:
 
 ## Current limits
 
+- **An application can inhibit** all but the hardwired keys and
+  `restore-shortcuts`: see [the compositor](compositor.md#shortcuts-of-applications).
 - **Nothing on the lock screen**, or while a dialog of the shell or another
   exclusive layer surface has the keyboard: it gets every key but the
   hardwired ones. So the volume and media keys do nothing for Fluo there.

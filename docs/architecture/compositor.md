@@ -8,9 +8,9 @@ SPDX-License-Identifier: CC0-1.0
 `fluo-compositor` (`bin/compositor/`) runs in two backends, described in
 [the tty backend](tty-backend.md). This document describes what does not
 depend on the backend: how windows are decorated, how the shell runs, how the
-keyboard, mice and touchpads behave, what the
-power keys and the lid switch do, and the settings that say so. The keyboard
-shortcuts are in [keybindings](keybindings.md). The tty backend document
+keyboard, mice and touchpads behave, what the power keys and the lid switch
+do, what happens to a user who stays away, and the settings that say so. The
+keyboard shortcuts are in [keybindings](keybindings.md). The tty backend document
 describes how it holds the keys and the lid, and how it turns the built-in
 screen off. With `--greeter` it runs the login screen for greetd instead of the
 shell: see [the greeter](greeter.md).
@@ -109,6 +109,63 @@ With `natural-scroll` on, apps are told that scrolling is inverted
 (`wl_pointer.axis_relative_direction`), so that they can follow the fingers
 where that matters, such as for a slider.
 
+## Shortcuts of applications
+
+Virtual machines and remote desktops inhibit the desktop's shortcuts with
+`keyboard-shortcuts-inhibit-unstable-v1`, so that they get them instead. Fluo
+grants it at once. While the surface with the keyboard has an active inhibitor,
+shortcuts and Super and drag go to it, except:
+
+- `restore-shortcuts`, Super+Escape by default, which takes them back, and
+  gives them again
+- the [hardwired keys](keybindings.md#hardwired-keys)
+
+Nothing is inhibited on the lock screen.
+
+## Idling
+
+`bin/compositor/src/idle.rs` counts how long there has been no input from the
+keyboard, pointer or touchscreen. Opening the lid, plugging a screen in or out
+and waking from sleep count too.
+
+**Inhibitors** hold back what follows:
+
+- `idle-inhibit-unstable-v1`, which video players use, while their surface can
+  be seen: a window that is not minimized, a layer surface, or the lock
+  surface while locked. A window covered by another still counts.
+- logind's `idle` locks, taken by [the portal](portal.md#inhibit),
+  [`ScreenSaver.Inhibit`](session.md#orgfreedesktopscreensaver) or
+  `systemd-inhibit`. Only the tty backend follows them, through logind's
+  `BlockInhibited` and `BlockWeakInhibited`.
+
+While something inhibits, nothing new happens, but a screen that is off stays
+off. Waiting starts over once the last inhibitor is gone.
+
+**`ext-idle-notify-v1`** tells clients that the user has been away, for as long
+as each asks. An inhibitor that appears wakes them, except for the input idle
+notifications of version 2, which only look at input. Fluo serves the protocol
+itself, because smithay's implementation needs the event loop to run over the
+compositor's state.
+
+**On a console** the compositor also does this, after the delays of the
+[power settings](#settings). Nested, the host desktop does.
+
+| When | What |
+| --- | --- |
+| The first of blanking and locking, or after 5 minutes when both are off | Sets logind's idle hint, which `ScreenSaver.GetSessionIdleTime` and logind's `IdleAction` read. Input clears it |
+| `idle-lock-delay` | Asks logind to lock the session, and the shell locks. The greeter does not |
+| `idle-blank-delay` | Turns the screen off. Input turns it on again, and reaches whatever has the keyboard or the pointer |
+| `idle-suspend-delay`, or `idle-suspend-delay-on-ac` | Suspends |
+
+Suspending also respects `sleep` locks, those of the portal and
+`PowerManagement.Inhibit` included, which would not stop the user from
+suspending: see [the session](session.md#locking). When a lock or the power
+source is in the way, Fluo looks again within a minute. A suspend that logind
+refuses is tried again after a minute, for as long as the user stays away.
+
+While another session is in front, nothing happens to this one, and its idle
+hint is set, so that it does not keep the system from counting as idle.
+
 ## Power keys and the lid switch
 
 Only the tty backend holds logind's inhibitors for the power, suspend and
@@ -130,8 +187,13 @@ the keys and the lid from logind, which handles them as `logind.conf` says.
 | `power-button-long-press-action` | `nothing`, `suspend`, `hibernate`, `power-off` | `nothing` |
 | `lid-close-action` | `suspend`, `hibernate`, `lock`, `nothing` | `suspend` |
 | `lid-close-action-on-ac` | the same | `suspend` |
+| `idle-blank-delay` | Seconds, or 0 for never | `300` |
+| `idle-lock-delay` | Seconds, or 0 for never | `300` |
+| `idle-suspend-delay` | Seconds, or 0 for never | `900` |
+| `idle-suspend-delay-on-ac` | Seconds, or 0 for never | `0` |
 
-A value that is not one of these gives the key's default.
+The `idle-` keys are what [idling](#idling) does. A value that is not one of
+these gives the key's default.
 
 ### What they do
 
@@ -177,6 +239,9 @@ let polkit ask for a password: an active local session may do them without.
 
 - **`interactive` suspends on the lock screen**, where the shell does not draw
   the power menu.
+- **A blank screen** does not swallow the key that turns it on.
+- **The power button and the lid** do not ask applications that hold back
+  logging out.
 - **Long press** only for the power button, with a fixed duration. logind also
   has one for the suspend and hibernate keys, which by default hibernates for
   the suspend key. Fluo does nothing for them.

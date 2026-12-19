@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Fluid as MD
 import Fluo.Services.Computer
+import Fluo.Session
 
 import qs.Modules.Power
 
@@ -23,14 +24,24 @@ DetailPage {
 
     title: qsTr("Power")
 
+    Component.onCompleted: Session.refreshSleepBlockers()
+
     DeviceRow {
         text: qsTr("Suspend")
         iconName: MD.Symbols.bedtime
         visible: Computer.canSuspend
+        // The user may suspend all the same
+        supportingText: Session.sleepBlockers.length > 0 ? qsTr("Kept awake by %1").arg(PowerState.namesOf(Session.sleepBlockers)) : ""
         onClicked: {
             page.closeRequested();
             Computer.suspend();
         }
+    }
+
+    // Without Suspend, which a lock that holds back the user too takes away
+    BlockerList {
+        title: qsTr("Keeping the computer awake:")
+        blockers: Computer.canSuspend ? [] : Session.sleepBlockers
     }
 
     DeviceRow {
@@ -51,6 +62,7 @@ DetailPage {
         text: qsTr("Log out…")
         iconName: MD.Symbols.logout
         visible: SessionActions.canLogout
+        supportingText: PowerState.logoutBlockers.length > 0 ? qsTr("Held back by %1").arg(PowerState.namesOf(PowerState.logoutBlockers)) : ""
         onClicked: page.confirm(SessionActions.logOut)
     }
 }

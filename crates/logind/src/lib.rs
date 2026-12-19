@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What Fluo's programs need from systemd-logind: its manager, login
-//! sessions and seats, inhibitor locks, the power actions, writing backlight
-//! brightness, and locking the screen before the system sleeps.
+//! sessions and seats, inhibitor locks and what they hold back, the power
+//! actions, writing backlight brightness, and locking the screen before the
+//! system sleeps.
 //!
 //! The proxies are also generated as blocking `*ProxyBlocking` types, for
 //! callers without an async runtime, such as the compositor, which also
 //! controls its login session through [`controller`].
 
+mod blocked;
 pub mod brightness;
 pub mod controller;
 mod lock;
@@ -23,6 +25,7 @@ use std::{
     sync::Arc,
 };
 
+pub use blocked::{Blocker, blocked, sleep_blockers, watch_blocked};
 pub use lock::{Request, ScreenLock};
 pub use login::{Login, idle_time, system_manager};
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -30,6 +33,10 @@ use zbus::{
     proxy,
     zvariant::{Fd, OwnedFd, OwnedObjectPath},
 };
+
+/// An inhibitor lock as logind lists it: what, who, why, mode, user ID and
+/// process ID
+pub type InhibitorEntry = (String, String, String, String, u32, u32);
 
 /// The login session of the caller, as logind resolves it
 pub const AUTO_SESSION: &str = "/org/freedesktop/login1/session/auto";
@@ -65,6 +72,16 @@ pub trait Manager {
     /// Sent with `true` before the system sleeps, and `false` once it woke up
     #[zbus(signal)]
     fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
+    /// Every lock, as what, who, why, mode, user ID and process ID: see
+    /// [`sleep_blockers`]
+    fn list_inhibitors(&self) -> zbus::Result<Vec<InhibitorEntry>>;
+    /// What the `block` locks hold back, as a colon-separated list
+    // Never cached, nor is the next one: see [`watch_blocked`]
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn block_inhibited(&self) -> zbus::Result<String>;
+    /// The same for `block-weak` locks, since systemd 257
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn block_weak_inhibited(&self) -> zbus::Result<String>;
 }
 
 #[proxy(
@@ -219,6 +236,16 @@ impl What {
     pub const fn contains(self, other: What) -> bool {
         self.0 & other.0 == other.0
     }
+
+    /// Reads logind's colon-separated list, leaving out what is not known
+    pub fn parse(list: &str) -> What {
+        list.split(':').fold(What::empty(), |what, name| {
+            What::NAMES
+                .iter()
+                .find(|(_, known)| *known == name)
+                .map_or(what, |(found, _)| what | *found)
+        })
+    }
 }
 
 impl BitOr for What {
@@ -256,6 +283,9 @@ impl fmt::Display for What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Block,
+    /// Like `block`, but not held against the user who took the lock, nor
+    /// against root. Since systemd 257: see [`inhibit_weakly`].
+    BlockWeak,
     Delay,
 }
 
@@ -263,6 +293,7 @@ impl Mode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Mode::Block => "block",
+            Mode::BlockWeak => "block-weak",
             Mode::Delay => "delay",
         }
     }
@@ -299,6 +330,25 @@ pub async fn inhibit(
     Ok(Inhibitor(fd))
 }
 
+/// Takes a lock that does not stand in the way of its own user, in
+/// [`Mode::BlockWeak`]. Before systemd 257, which does not know that mode, a
+/// `block` lock already behaves like this.
+pub async fn inhibit_weakly(
+    manager: &ManagerProxy<'_>,
+    what: What,
+    who: &str,
+    why: &str,
+) -> zbus::Result<Inhibitor> {
+    match inhibit(manager, what, who, why, Mode::BlockWeak).await {
+        Err(zbus::Error::MethodError(name, ..))
+            if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" =>
+        {
+            inhibit(manager, what, who, why, Mode::Block).await
+        }
+        result => result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +369,13 @@ mod tests {
     }
 
     #[test]
+    fn what_reads_logind_lists() {
+        assert_eq!(What::parse(""), What::empty());
+        assert_eq!(What::parse("idle"), What::IDLE);
+        assert_eq!(What::parse("sleep:later:idle"), What::SLEEP | What::IDLE);
+    }
+
+    #[test]
     fn what_contains_its_parts() {
         let what = What::SLEEP | What::IDLE;
         assert!(what.contains(What::SLEEP));
@@ -331,6 +388,7 @@ mod tests {
     #[test]
     fn modes_have_logind_names() {
         assert_eq!(Mode::Block.as_str(), "block");
+        assert_eq!(Mode::BlockWeak.as_str(), "block-weak");
         assert_eq!(Mode::Delay.as_str(), "delay");
     }
 }

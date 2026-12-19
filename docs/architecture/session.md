@@ -20,7 +20,8 @@ Rust, with two differences:
 ```
 display manager or terminal
 └── fluo-session                     owns io.liri.Fluo.SessionManager, io.liri.Fluo.Launcher
-    │                                and org.freedesktop.ScreenSaver
+    │                                org.freedesktop.ScreenSaver and
+    │                                org.freedesktop.PowerManagement
     ├── fluo-compositor              its own process group
     │   └── quickshell               on a private Wayland connection
     ├── autostart applications       without systemd, one process group each
@@ -70,8 +71,9 @@ open on the host desktop.
 3. **Environment:** build the child environment (see [Environment](#environment)).
 4. **Bus names:** own `io.liri.Fluo.SessionManager` and `io.liri.Fluo.Launcher`.
    If either is taken, another session runs on this bus, and the session exits
-   with an error. `org.freedesktop.ScreenSaver` is optional: if another
-   program owns it, the session warns and goes on.
+   with an error. `org.freedesktop.ScreenSaver` and
+   `org.freedesktop.PowerManagement` are optional: if another program owns
+   them, the session warns and goes on.
 5. **logind:** when not nested, find the login session and delay shutdown
    (see [logind](#logind)).
 6. **Compositor:** start it, and wait until it is ready.
@@ -85,7 +87,8 @@ open on the host desktop.
 
 A shutdown starts on any of these:
 
-- logging out, with `Logout()` or `fluo-session --logout`
+- logging out, with `Logout()` or `fluo-session --logout`, unless an
+  application [holds it back](#holding-back-a-logout)
 - `SIGTERM`, `SIGINT` or `SIGHUP`
 - the compositor exiting
 - logind's `PrepareForShutdown(true)`
@@ -126,11 +129,33 @@ The session then:
 3. emits `SessionStateChanged(3)`, ending, and takes the session down without
    waiting any longer
 
-A client cannot call the logout off. The session also emits state 3 when it
-ends without a query end.
+Only an [inhibitor](#holding-back-a-logout) calls a logout off. The session
+also emits state 3 when it ends without a query end.
 
 The [portal backend](portal.md#inhibit) is such a client, for applications that
 monitor the session.
+
+### Holding back a logout
+
+An application holds back logging out or switching users with `Inhibit()` on
+[`io.liri.Fluo.SessionManager`](#iolirifluosessionmanager), usually through the
+[portal](portal.md#inhibit), before or during the query end. If a logout
+inhibitor is there after the query end of `Logout()`, the session:
+
+1. emits `SessionStateChanged(1)`, running again
+2. emits `LogoutBlocked()`, and goes on running
+
+The shell then shows who holds it back, with *Log out anyway*, which calls
+`ForceLogout()`. `fluo-session --logout --force` does the same. Its
+confirmation of a restart or a power off shows them too, because a shutdown
+cannot be called off once logind has begun it. Nothing runs by itself while
+there is an objection.
+
+Signals, a system shutdown and the compositor exiting end the session whatever
+holds it back.
+
+Fluo has no way to switch users but the console keys, which stay, so user
+switching inhibitors are only listed.
 
 ## Environment
 
@@ -245,7 +270,12 @@ The object is at `/io/liri/Fluo/SessionManager`.
 
 | Member | Description |
 | --- | --- |
-| `Logout()` | Ends the session. The reply comes before the session goes away. |
+| `Logout()` | Ends the session, unless an application [holds that back](#holding-back-a-logout). The reply comes before the session goes away. |
+| `ForceLogout()` | Ends the session, whatever holds it back |
+| `Inhibit(s app_id, s reason, u flags)` | Holds back logging out (1), switching users (2) or both, until `Uninhibit` or the caller leaves the bus. Returns a cookie |
+| `Uninhibit(u cookie)` | Lets go, if the cookie is the caller's |
+| `ListInhibitors()` | `a(ssu)`: application ID, reason and flags |
+| `InhibitorsChanged()`, `LogoutBlocked()` | Signals |
 | `RegisterClient()` | Has the caller asked in the [query end](#query-end), until it leaves the bus |
 | `QueryEndResponse()` | The caller's answer to it |
 | `SessionStateChanged(u)` | Signal: 2, query end, or 3, ending |
@@ -253,8 +283,9 @@ The object is at `/io/liri/Fluo/SessionManager`.
 Owning the name also keeps a second session off the bus, and tells clients
 that a session runs.
 
-`fluo-session --logout` calls `Logout()`, waiting at most 2.5 seconds. If no
-session runs, it does nothing and exits 0.
+`fluo-session --logout` calls `Logout()`, or `ForceLogout()` with `--force`,
+waiting at most 2.5 seconds. If no session runs, it does nothing and exits 0.
+It also exits 0 when the logout is then called off.
 
 ### `io.liri.Fluo.Launcher`
 
@@ -335,9 +366,21 @@ a thin layer over logind:
 | `GetActiveTime()` | Seconds since `LockedHint` became true |
 | `GetSessionIdleTime()` | From `IdleHint` and `IdleSinceHintMonotonic` |
 | `Inhibit(s, s)`, `UnInhibit(u)` | Each cookie holds a logind `idle` block inhibitor. A program's cookies go away when it leaves the bus. |
-| `SimulateUserActivity()`, `Throttle()`, `UnThrottle()` | Do nothing, until the compositor supports idle |
+| `SimulateUserActivity()` | Does nothing: only input counts as [activity](compositor.md#idling) |
+| `Throttle()`, `UnThrottle()` | Do nothing |
 
 When nested, `Lock()` only warns, and inhibitors are only counted.
+
+### `org.freedesktop.PowerManagement.Inhibit`
+
+Some applications use it to keep the system from suspending. The interface is
+at `/org/freedesktop/PowerManagement/Inhibit`, under that name and
+`org.freedesktop.PowerManagement`.
+
+| Member | Description |
+| --- | --- |
+| `Inhibit(s, s)`, `UnInhibit(u)` | Each cookie holds a logind `sleep` [weak lock](#locking). A program's cookies go away when it leaves the bus. |
+| `HasInhibit()`, `HasInhibitChanged(b)` | Whether there is any cookie |
 
 ### Left out from upstream
 
@@ -347,8 +390,8 @@ These upstream members are not ported:
   publish `WAYLAND_DISPLAY` and Xwayland's `DISPLAY`, which the ready pipe does
   now. Other programs can use `dbus-update-activation-environment --systemd`.
 - **The session's `SetIdle`, `Lock`, `Unlock`, `Locked` and `Unlocked`.** The
-  shell locks, and logind connects them (see [Locking](#locking)). Idle will
-  belong to the compositor, talking to logind. An unauthenticated `Unlock`
+  shell locks, and logind connects them (see [Locking](#locking)).
+  [Idle](compositor.md#idling) belongs to the compositor, talking to logind. An unauthenticated `Unlock`
   would let any program on the bus unlock the screen.
 - **`LaunchDesktopFile` and `LaunchCommand`.** Nothing in Fluo needs them.
 - **`io.liri.Shell`, the readiness name.** The ready pipe replaces it.
@@ -403,6 +446,17 @@ These are the inhibitors and who holds them:
 | Shutdown | delay | Session |
 | Sleep | delay | Shell, which releases it once `LockedHint` is true, or after 2 seconds |
 | Idle, for each ScreenSaver cookie | block | Session |
+| Sleep, for each PowerManagement cookie | block-weak | Session |
+| Idle and sleep that [applications ask the portal for](portal.md#inhibit) | block and block-weak | Portal backend |
+
+**Weak locks.** Since systemd 257, a `block` lock also holds back the user who
+owns it: to suspend anyway, logind wants an administrator to authenticate. The
+`sleep` locks that Fluo takes for applications are therefore `block-weak`,
+which logind holds against others but not against the user's own requests,
+such as Suspend in the power menu, the power button or the lid. Suspending
+[when idle](compositor.md#idling) checks for them itself. Before systemd 257,
+which has no such mode, they are `block` locks, which did not hold back their
+owner then.
 
 ### `Fluo.Session`
 
@@ -417,7 +471,10 @@ signals, the locked hint, and the sleep delay with its 2 second limit. Its
 | Member | Description |
 | --- | --- |
 | `canLogout`, `canLaunch` | Whether `fluo-session` runs |
-| `logout()` | Calls `Logout()` |
+| `logout()`, `forceLogout()` | Call `Logout()` and `ForceLogout()` |
+| `logoutBlockers`, `logoutBlocked()` | The applications that hold back logging out, as `{who, why}`, and `LogoutBlocked` |
+| `switchUserBlockers` | Those that hold back switching users, as `{who, why}` |
+| `sleepBlockers`, `refreshSleepBlockers()` | Those whose logind locks keep the system from sleeping, looked for when asked |
 | `launchApplication(appId, uris)`, `launchAction(appId, actionId)` | Calls the launcher; a failure emits `launchFailed(appId, message)` |
 | `loginAvailable` | Whether the login session named by `XDG_SESSION_ID` was found |
 | `lockedHint` | Writable; sets logind's `LockedHint` |
@@ -437,6 +494,11 @@ The shell uses it like this:
   the session, it falls back to `Quickshell.execDetached()`.
 - **Logging out:** `PowerPage.qml` logs out through it, or ends the compositor
   without the session.
+- **Who is in the way:** the power page and the power menu name the
+  applications that block sleep or logging out, and
+  `PowerConfirmationDialog.qml` lists those of the logout. While another
+  dialog is open, it waits for its turn. The power menu also names those that
+  block switching users, which Fluo cannot do yet.
 
 ## Command line
 

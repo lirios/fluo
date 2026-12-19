@@ -5,13 +5,16 @@ mod compositor;
 mod decoration;
 pub(crate) mod dmabuf;
 mod foreign_toplevel_list;
+mod idle;
 mod layer_shell;
 mod session_lock;
 mod shell_link;
+mod shortcuts_inhibit;
 mod wlr_foreign_toplevel;
 mod xdg_shell;
 
 pub(crate) use compositor::ClientState;
+pub(crate) use idle::create_idle_notifier;
 pub(crate) use session_lock::{SessionLock, lock_manager};
 pub(crate) use shell_link::ShellLink;
 pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;

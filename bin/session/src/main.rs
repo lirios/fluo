@@ -3,12 +3,14 @@
 
 mod autostart;
 mod compositor;
+mod cookies;
 mod environment;
 mod greeter;
 mod launcher;
 mod locale;
 mod logind;
 mod manager;
+mod powermanagement;
 mod process;
 mod screensaver;
 mod session;
@@ -44,6 +46,10 @@ struct Cli {
     #[arg(long, conflicts_with = "no_systemd")]
     logout: bool,
 
+    /// Log out even if an application is holding it back
+    #[arg(long, requires = "logout")]
+    force: bool,
+
     /// Wait for the session to close this descriptor, then run the command
     #[arg(long, hide = true, value_name = "FD")]
     exec_after_fd: Option<i32>,
@@ -59,7 +65,7 @@ fn main() -> ExitCode {
         return launcher::exec_after_fd(fd, &cli.args);
     }
     if cli.logout {
-        return logout().unwrap_or_else(|error| {
+        return logout(cli.force).unwrap_or_else(|error| {
             eprintln!("fluo-session: could not log out: {error}");
             ExitCode::FAILURE
         });
@@ -129,7 +135,7 @@ fn run_on_private_bus() -> io::Error {
         .exec()
 }
 
-fn logout() -> zbus::Result<ExitCode> {
+fn logout(force: bool) -> zbus::Result<ExitCode> {
     let bus = zbus::blocking::connection::Builder::session()?
         .method_timeout(Duration::from_millis(2500))
         .build()?;
@@ -142,7 +148,7 @@ fn logout() -> zbus::Result<ExitCode> {
         Some(manager::NAME),
         manager::PATH,
         Some(manager::INTERFACE),
-        "Logout",
+        if force { "ForceLogout" } else { "Logout" },
         &(),
     )?;
     Ok(ExitCode::SUCCESS)

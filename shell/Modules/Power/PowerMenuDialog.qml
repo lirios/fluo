@@ -7,6 +7,7 @@ import Quickshell
 import Fluid as MD
 import Fluo.Compositor
 import Fluo.Services.Computer
+import Fluo.Session
 
 import qs.Components
 
@@ -23,6 +24,11 @@ ModalDialog {
     }
 
     title: qsTr("Power")
+
+    onOpenedChanged: {
+        if (opened)
+            Session.refreshSleepBlockers();
+    }
 
     actions: [
         MD.Button {
@@ -71,6 +77,21 @@ ModalDialog {
             visible: SessionActions.canLogout
             onTriggered: dialog.confirm(SessionActions.logOut)
         }
+    }
+
+    BlockerList {
+        title: qsTr("Keeping the computer awake:")
+        blockers: Session.sleepBlockers
+    }
+
+    BlockerList {
+        title: qsTr("Holding back logging out:")
+        blockers: PowerState.logoutBlockers
+    }
+
+    BlockerList {
+        title: qsTr("Holding back switching users:")
+        blockers: PowerState.switchUserBlockers
     }
 
     // Outside a Menu, so the keys that move in one are handled here

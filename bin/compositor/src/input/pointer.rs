@@ -215,7 +215,8 @@ impl Aurora {
         self.focus_target(target.as_ref());
 
         // Super and drag moves or resizes a window from anywhere inside it
-        let logo = self.seat.get_keyboard().unwrap().modifier_state().logo;
+        let logo =
+            self.seat.get_keyboard().unwrap().modifier_state().logo && !self.shortcuts_inhibited();
         let window = match &target {
             Some(Target::Window(window, ..) | Target::Decoration(window, _)) => Some(window),
             _ => None,

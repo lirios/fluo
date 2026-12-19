@@ -17,6 +17,8 @@ use smithay::{
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufState, ImportNotifier},
         foreign_toplevel_list::ForeignToplevelListState,
+        idle_inhibit::IdleInhibitManagerState,
+        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         session_lock::SessionLockManagerState,
@@ -29,7 +31,10 @@ use smithay::{
 };
 
 use crate::{
-    handlers::{SessionLock, ShellLink, WlrForeignToplevelState, lock_manager},
+    handlers::{
+        SessionLock, ShellLink, WlrForeignToplevelState, create_idle_notifier, lock_manager,
+    },
+    idle::Idle,
     input::{BackendRequest, PointerState, Switcher},
     keybindings::Bindings,
     peripherals::Keymap,
@@ -45,6 +50,10 @@ pub(crate) struct Aurora {
     pub(crate) wlr_foreign_toplevel: WlrForeignToplevelState,
     pub(crate) data_device: DataDeviceState,
     pub(crate) session_lock: SessionLockManagerState,
+    /// Who gets the desktop's shortcuts instead of the compositor.
+    pub(crate) shortcuts_inhibit: KeyboardShortcutsInhibitState,
+    /// How long the user has been away, and what waits for that.
+    pub(crate) idle: Idle,
     /// What the shell asks of the compositor, and the other way round.
     pub(crate) shell_link: ShellLink,
     pub(crate) shm: ShmState,
@@ -93,6 +102,8 @@ impl Aurora {
         CursorShapeManagerState::new::<Self>(display);
         XdgDecorationState::new::<Self>(display);
         OutputManagerState::new_with_xdg_output::<Self>(display);
+        IdleInhibitManagerState::new::<Self>(display);
+        create_idle_notifier(display);
 
         Ok(Self {
             display: display.clone(),
@@ -104,6 +115,8 @@ impl Aurora {
             data_device: DataDeviceState::new::<Self>(display),
             session_lock: lock_manager(display),
             shell_link: ShellLink::new(display),
+            shortcuts_inhibit: KeyboardShortcutsInhibitState::new::<Self>(display),
+            idle: Idle::new(),
             shm: ShmState::new::<Self>(display, vec![]),
             dmabuf: DmabufState::new(),
             dmabuf_imports: Vec::new(),

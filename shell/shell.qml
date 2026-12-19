@@ -26,6 +26,8 @@ ShellRoot {
 
     PowerMenuDialog {}
 
+    SessionBlockers {}
+
     AccessDialog {}
 
     AppChooserDialog {}

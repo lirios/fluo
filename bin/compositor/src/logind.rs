@@ -1,18 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The compositor as the handler of the power keys and the lid switch, and
-//! what it asks of logind then.
+//! What the compositor asks of logind, and its place as the handler of the
+//! power keys and the lid switch.
 //!
 //! logind acts on those events itself, unless something holds an inhibitor
-//! for them. The [`Handler`] holds them for as long as it lives, which is as
-//! long as the compositor does: if the compositor crashes, logind takes the
-//! events back. Only a backend that reads the input devices of its own seat
-//! may have one, because the inhibitors would take the keys away from a host
-//! desktop.
+//! for them. [`Keys`] holds them for as long as it lives, which is as long as
+//! the compositor does: if the compositor crashes, logind takes the events
+//! back. Only a backend that reads the input devices of its own seat may have
+//! them, because the inhibitors would take the keys away from a host desktop.
 //!
-//! Power actions are D-Bus calls that can take a while, so a thread of their
-//! own makes them, and the event loop hears the [`Outcome`] on a channel.
+//! Requests are D-Bus calls that can take a while, so a thread of the
+//! [`Caller`]'s makes them, and the event loop hears the [`Outcome`] on a
+//! channel. Another thread, [`watch_blocked`], tells what inhibitor locks
+//! hold back, which idling has to respect.
 
 use std::{sync::mpsc, thread};
 
@@ -20,6 +21,7 @@ use fluo_logind::{
     Inhibitor, ManagerProxy, Mode, SessionProxy, What, inhibit,
     power::{self, Action},
 };
+
 use smithay::reexports::calloop::channel::{self, Channel};
 use zbus::{Connection, zvariant::OwnedObjectPath};
 
@@ -37,6 +39,11 @@ pub(crate) enum Request {
     /// Asks the session to lock its screen, as `loginctl lock-session` does:
     /// the shell does it
     LockSession,
+    /// Suspends a user who is away, apart from `Power` so that a failure can
+    /// be tried again
+    IdleSuspend,
+    /// Tells logind whether the session is idle
+    IdleHint(bool),
 }
 
 impl Request {
@@ -44,6 +51,8 @@ impl Request {
         match self {
             Request::Power(action) => action.name(),
             Request::LockSession => "Lock",
+            Request::IdleSuspend => Action::Suspend.name(),
+            Request::IdleHint(_) => "SetIdleHint",
         }
     }
 }
@@ -55,29 +64,19 @@ pub(crate) struct Outcome {
     pub(crate) result: zbus::Result<()>,
 }
 
-/// Holds logind's inhibitors for the power keys and the lid switch, and does
-/// the power actions they lead to. Dropping it gives them back to logind.
-pub(crate) struct Handler {
-    requests: mpsc::Sender<Request>,
+/// Holds logind's inhibitors for the power keys and the lid switch. Dropping
+/// it gives them back to logind.
+pub(crate) struct Keys {
     _keys: Inhibitor,
     _lid: Inhibitor,
 }
 
-impl Handler {
+impl Keys {
     /// Takes both inhibitors, or neither, on the system bus connection of the
-    /// login session, whose object path is `session`. The outcomes of the
-    /// requests come through the channel.
-    pub(crate) fn start(
-        connection: &Connection,
-        session: &OwnedObjectPath,
-    ) -> zbus::Result<(Handler, Channel<Outcome>)> {
-        let manager = zbus::block_on(ManagerProxy::new(connection))?;
-        let session = zbus::block_on(
-            SessionProxy::builder(connection)
-                .path(session.clone())?
-                .build(),
-        )?;
-        let (keys, lid) = zbus::block_on(async {
+    /// login session
+    pub(crate) fn take(connection: &Connection) -> zbus::Result<Keys> {
+        zbus::block_on(async {
+            let manager = ManagerProxy::new(connection).await?;
             let keys = inhibit(
                 &manager,
                 What::HANDLE_POWER_KEY | What::HANDLE_SUSPEND_KEY | What::HANDLE_HIBERNATE_KEY,
@@ -94,38 +93,56 @@ impl Handler {
                 Mode::Block,
             )
             .await?;
-            Ok::<_, zbus::Error>((keys, lid))
-        })?;
-
-        let (requests, queue) = mpsc::channel::<Request>();
-        let (sender, outcomes) = channel::channel();
-        thread::Builder::new()
-            .name("fluo-power".into())
-            .spawn(move || {
-                // Ends with the handler, which owns the other side
-                for request in queue {
-                    let result = zbus::block_on(async {
-                        match request {
-                            // Interactive would let polkit ask a user who is not there
-                            Request::Power(action) => power::perform(&manager, action, false).await,
-                            Request::LockSession => session.lock().await,
-                        }
-                    });
-                    // The event loop is gone once nothing receives
-                    if sender.send(Outcome { request, result }).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|error| zbus::Error::InputOutput(error.into()))?;
-        Ok((
-            Handler {
-                requests,
+            Ok(Keys {
                 _keys: keys,
                 _lid: lid,
-            },
-            outcomes,
-        ))
+            })
+        })
+    }
+}
+
+/// Does what the compositor asks of logind
+pub(crate) struct Caller {
+    requests: mpsc::Sender<Request>,
+}
+
+impl Caller {
+    /// Starts the thread that asks, on the system bus connection of the login
+    /// session, whose object path is `session`. The outcomes of the requests
+    /// come through the channel.
+    pub(crate) fn start(
+        connection: &Connection,
+        session: &OwnedObjectPath,
+    ) -> zbus::Result<(Caller, Channel<Outcome>)> {
+        let manager = zbus::block_on(ManagerProxy::new(connection))?;
+        let session = zbus::block_on(
+            SessionProxy::builder(connection)
+                .path(session.clone())?
+                .build(),
+        )?;
+        let (requests, queue) = mpsc::channel::<Request>();
+        let (sender, outcomes) = channel::channel();
+        spawn("fluo-logind", move || {
+            // Ends with the caller, which owns the other side
+            for request in queue {
+                let result = zbus::block_on(async {
+                    match request {
+                        // Interactive would let polkit ask a user who is not there
+                        Request::Power(action) => power::perform(&manager, action, false).await,
+                        Request::LockSession => session.lock().await,
+                        Request::IdleSuspend => {
+                            power::perform(&manager, Action::Suspend, false).await
+                        }
+                        Request::IdleHint(idle) => session.set_idle_hint(idle).await,
+                    }
+                });
+                // The event loop is gone once nothing receives
+                if sender.send(Outcome { request, result }).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok((Caller { requests }, outcomes))
     }
 
     /// Asks logind for something, without waiting for it
@@ -137,6 +154,26 @@ impl Handler {
             );
         }
     }
+}
+
+/// Follows what inhibitor locks hold back, on a thread of its own
+pub(crate) fn watch_blocked(connection: &Connection) -> zbus::Result<Channel<What>> {
+    let manager = zbus::block_on(ManagerProxy::new(connection))?;
+    let (sender, changes) = channel::channel();
+    spawn("fluo-inhibitors", move || {
+        zbus::block_on(fluo_logind::watch_blocked(&manager, |what| {
+            sender.send(what).is_ok()
+        }));
+    })?;
+    Ok(changes)
+}
+
+fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> zbus::Result<()> {
+    thread::Builder::new()
+        .name(name.into())
+        .spawn(run)
+        .map_err(|error| zbus::Error::InputOutput(error.into()))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -218,6 +255,10 @@ mod tests {
         fn lock(&self) -> zbus::fdo::Result<()> {
             self.0.call("Lock")
         }
+
+        fn set_idle_hint(&self, idle: bool) -> zbus::fdo::Result<()> {
+            self.0.call(&format!("SetIdleHint {idle}"))
+        }
     }
 
     const SESSION: &str = "/org/freedesktop/login1/session/_31";
@@ -290,7 +331,7 @@ mod tests {
     #[test]
     fn holds_both_inhibitors_until_dropped() {
         let (_server, client, record) = connect(None);
-        let (handler, _outcomes) = Handler::start(&client, &session()).unwrap();
+        let keys = Keys::take(&client).unwrap();
         assert_eq!(
             calls(&record),
             [
@@ -301,7 +342,7 @@ mod tests {
         );
         assert!(held(&record, 0));
         assert!(held(&record, 1));
-        drop(handler);
+        drop(keys);
         assert!(!held(&record, 0));
         assert!(!held(&record, 1));
     }
@@ -309,8 +350,8 @@ mod tests {
     #[test]
     fn inhibitors_are_close_on_exec() {
         let (_server, client, _record) = connect(None);
-        let (handler, _outcomes) = Handler::start(&client, &session()).unwrap();
-        for inhibitor in [&handler._keys, &handler._lid] {
+        let keys = Keys::take(&client).unwrap();
+        for inhibitor in [&keys._keys, &keys._lid] {
             let flags = rustix::io::fcntl_getfd(inhibitor).unwrap();
             assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
         }
@@ -319,7 +360,7 @@ mod tests {
     #[test]
     fn takes_neither_when_the_second_is_refused() {
         let (_server, client, record) = connect(Some("Inhibit handle-lid"));
-        assert!(Handler::start(&client, &session()).is_err());
+        assert!(Keys::take(&client).is_err());
         assert_eq!(calls(&record).len(), 2);
         // The first one, already taken, is let go again
         assert!(!held(&record, 0));
@@ -328,8 +369,8 @@ mod tests {
     #[test]
     fn power_actions_reach_logind_without_asking_for_authentication() {
         let (_server, client, record) = connect(None);
-        let (handler, outcomes) = Handler::start(&client, &session()).unwrap();
-        handler.perform(Request::Power(Action::Suspend));
+        let (caller, outcomes) = Caller::start(&client, &session()).unwrap();
+        caller.perform(Request::Power(Action::Suspend));
         let outcome = wait_for_outcome(outcomes);
         assert_eq!(outcome.request, Request::Power(Action::Suspend));
         outcome.result.unwrap();
@@ -339,7 +380,7 @@ mod tests {
     #[test]
     fn each_request_calls_its_method() {
         let (_server, client, record) = connect(None);
-        let (handler, outcomes) = Handler::start(&client, &session()).unwrap();
+        let (caller, outcomes) = Caller::start(&client, &session()).unwrap();
         let mut event_loop =
             smithay::reexports::calloop::EventLoop::<Vec<Request>>::try_new().unwrap();
         event_loop
@@ -355,9 +396,11 @@ mod tests {
             Request::Power(Action::Hibernate),
             Request::Power(Action::PowerOff),
             Request::LockSession,
+            Request::IdleSuspend,
+            Request::IdleHint(true),
         ];
         for request in requests {
-            handler.perform(request);
+            caller.perform(request);
         }
         let mut done = Vec::new();
         let start = Instant::now();
@@ -368,16 +411,23 @@ mod tests {
         }
         assert_eq!(done, requests);
         assert_eq!(
-            calls(&record)[2..],
-            ["Suspend false", "Hibernate false", "PowerOff false", "Lock"]
+            calls(&record),
+            [
+                "Suspend false",
+                "Hibernate false",
+                "PowerOff false",
+                "Lock",
+                "Suspend false",
+                "SetIdleHint true"
+            ]
         );
     }
 
     #[test]
     fn a_refused_request_is_reported() {
         let (_server, client, _record) = connect(Some("Hibernate"));
-        let (handler, outcomes) = Handler::start(&client, &session()).unwrap();
-        handler.perform(Request::Power(Action::Hibernate));
+        let (caller, outcomes) = Caller::start(&client, &session()).unwrap();
+        caller.perform(Request::Power(Action::Hibernate));
         let outcome = wait_for_outcome(outcomes);
         assert_eq!(outcome.request, Request::Power(Action::Hibernate));
         assert!(outcome.result.is_err());

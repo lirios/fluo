@@ -8,6 +8,8 @@ mod keyboard;
 mod pointer;
 mod touch;
 
+use std::time::Instant;
+
 use smithay::{
     backend::input::{InputBackend, InputEvent, Switch, SwitchState, SwitchToggleEvent},
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
@@ -20,6 +22,7 @@ pub(crate) use keyboard::Switcher;
 pub(crate) use pointer::PointerState;
 
 use crate::{
+    idle::Stage,
     state::Aurora,
     window::{Hit, Window, frame::Part},
 };
@@ -39,6 +42,11 @@ pub(crate) enum BackendRequest {
     /// the backend knows whether another screen is on.
     Lid {
         closed: bool,
+    },
+    /// The user stayed away long enough for a stage, or came back
+    Idle {
+        stage: Stage,
+        idle: bool,
     },
 }
 
@@ -131,13 +139,29 @@ impl Aurora {
     /// Only a libinput backend reports switches.
     fn switch_toggle<B: InputBackend>(&mut self, event: B::SwitchToggleEvent) {
         if event.switch() == Some(Switch::Lid) {
-            self.backend_requests.push(BackendRequest::Lid {
-                closed: event.state() == SwitchState::On,
-            });
+            let closed = event.state() == SwitchState::On;
+            // Opening the lid is the user coming back; closing it is not
+            if !closed {
+                self.idle_activity(Instant::now());
+            }
+            self.backend_requests.push(BackendRequest::Lid { closed });
         }
     }
 
     pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
+        if matches!(
+            input,
+            InputEvent::Keyboard { .. }
+                | InputEvent::PointerMotion { .. }
+                | InputEvent::PointerMotionAbsolute { .. }
+                | InputEvent::PointerButton { .. }
+                | InputEvent::PointerAxis { .. }
+                | InputEvent::TouchDown { .. }
+                | InputEvent::TouchMotion { .. }
+                | InputEvent::TouchUp { .. }
+        ) {
+            self.idle_activity(Instant::now());
+        }
         match input {
             InputEvent::Keyboard { event, .. } => self.keyboard_key::<B>(event),
             InputEvent::PointerMotion { event, .. } => self.pointer_motion_relative::<B>(event),

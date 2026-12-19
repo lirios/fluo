@@ -63,7 +63,7 @@ QtObject {
             moduleId: "power",
             group: 2,
             title: qsTr("Power"),
-            summary: qsTr("Power button and lid"),
+            summary: qsTr("Idling, power button and lid"),
             symbol: MD.Symbols.powerSettingsNew,
             source: Qt.resolvedUrl("Modules/Power/PowerModule.qml")
         },
