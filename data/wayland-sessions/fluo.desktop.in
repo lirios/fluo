@@ -7,4 +7,4 @@ Name=Fluo
 Comment=The Liri desktop environment
 Exec=@BINDIR@/fluo-session
 TryExec=@BINDIR@/fluo-session
-DesktopNames=Fluo
+X-DesktopNames=Fluo
