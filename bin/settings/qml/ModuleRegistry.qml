@@ -36,12 +36,12 @@ QtObject {
             source: Qt.resolvedUrl("Modules/Locale/LocaleModule.qml")
         },
         {
-            moduleId: "display",
+            moduleId: "displays",
             group: 1,
-            title: qsTr("Display"),
-            summary: qsTr("Brightness"),
-            symbol: MD.Symbols.brightnessMedium,
-            source: Qt.resolvedUrl("Modules/Display/DisplayModule.qml")
+            title: qsTr("Displays"),
+            summary: qsTr("Resolution and brightness"),
+            symbol: MD.Symbols.monitor,
+            source: Qt.resolvedUrl("Modules/Displays/DisplaysModule.qml")
         },
         {
             moduleId: "sound",

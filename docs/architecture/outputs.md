@@ -110,6 +110,37 @@ These are refused:
 Testing a configuration on a console checks the modes, and that there are
 enough CRTCs, but does not ask the kernel.
 
+### From the settings
+
+The Displays module of [the settings application](settings.md) is such a client,
+through `Fluo.Services.Screens` (`imports/screens/`), on top of `fluo-screens`
+(`crates/screens/`). It has a Wayland connection of its own, as the other one
+belongs to Qt, and works with any compositor that has the protocol.
+
+**A draft.** What the user changes is only a draft until Apply, which sends all of
+it at once. `layout.rs` keeps its screens together: no gaps and no overlaps, and
+every one shares a part of an edge with another, because the pointer cannot cross
+a gap or a corner. One that is moved goes to the nearest place like that, and lines
+up with its neighbour if it nearly does. When a screen changes size, those on its
+right and below follow. The draft is dropped when the screens change by themselves,
+such as when one is plugged in.
+
+**Confirming.** A setup that was applied has to be confirmed in 15 seconds, or the
+screens go back to how they were, in case nothing can be seen anymore. They also do
+when the application is closed before that. Enter keeps the setup, and Escape goes
+back. The countdown is in `fluo-screens`, so
+that it does not depend on the page. If a monitor is gone when the time is over, as
+some are for a moment when their mode changes, going back waits for it.
+
+Fluo remembers a setup when it is applied, and the one before again when that comes
+back. The protocol has nothing for a setup on trial, so if the application crashes or
+is killed during the countdown, the new setup stays.
+
+**Orientation** is how the monitor was turned. The transform is that of the picture,
+which goes the other way: a monitor turned right has `90`, which is counterclockwise.
+
+### Scales
+
 Every surface is told the scale to draw at (`wl_surface.preferred_buffer_scale`),
 before it draws and when it changes, because Qt does not follow the output's.
 That is the next whole scale on a screen with a fractional one, and Fluo scales
@@ -211,6 +242,8 @@ as the screens are to have both agree.
 
 ## Current limits
 
+- **No mirroring** and no main screen. The settings cannot show which monitor is
+  which either.
 - **Windows do not go back** to a screen that is plugged in again.
 - **No `wp-fractional-scale-v1`**, no adaptive sync and no color management.
 - **No keyboard shortcuts** to move windows between screens.

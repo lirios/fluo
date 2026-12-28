@@ -25,6 +25,7 @@ and QML modules around them.
 | `crates/accounts/` | Rust library for AccountsService: the user accounts of the system, and changing them. |
 | `crates/polkit/` | Rust library for polkit: whether the program is authorized for an action, and asking the user to authenticate. |
 | `crates/audio/` | Rust library for PulseAudio and pipewire-pulse: sound devices, application streams and sound cards, and their settings. |
+| `crates/screens/` | Rust library for setting up the screens: a client of `wlr-output-management`, and the arrangement being edited. |
 | `crates/power/` | Rust library that follows systemd-logind, UPower and the power profiles: what the device can do, its power source, lid and batteries. |
 | `crates/backlight/` | Rust library for backlight devices: finding them, choosing one, and tracking them for the shell. |
 | `crates/qml-plugin/` | What the QML modules share to be Qt plugins that Cargo builds. |
@@ -56,6 +57,7 @@ do this already.
 | `Fluo.Services.Polkit` | `AuthorizedAction`, a lock for a polkit action: see [polkit](polkit.md#locking-a-page) |
 | `Fluo.Services.Audio` | Sound devices, application streams and sound cards: see [audio](audio.md) |
 | `Fluo.Services.Brightness` | The backlight devices and their brightness: see [brightness](brightness.md) |
+| `Fluo.Services.Screens` | The screens and how they are set up: see [screens](outputs.md#from-the-settings) |
 | `Fluo.Services.Computer` | What the device can do, its power supply, batteries and power profiles: see [computer](computer.md) |
 | `Fluo.Session` | The shell's side of the session: see [the session](session.md#fluosession) |
 | `Fluo.Compositor` | What the compositor asks of the shell: see [the shell link](shell-link.md) |

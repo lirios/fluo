@@ -1187,8 +1187,32 @@ dependencies = [
  "rustix 1.1.6",
  "tempfile",
  "tokio",
+ "wayland-protocols-wlr",
+ "wayland-server",
  "zbus",
  "zbus_polkit",
+]
+
+[[package]]
+name = "fluo-screens"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "wayland-server",
+]
+
+[[package]]
+name = "fluo-screens-qml"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-lib",
+ "fluo-qml-plugin",
+ "fluo-screens",
 ]
 
 [[package]]
@@ -2773,6 +2797,7 @@ dependencies = [
 [[package]]
 name = "settei"
 version = "0.1.0"
+source = "git+https://github.com/lirios/settei.git#82be214c3e554be0d39733bbad34b33986dace0d"
 dependencies = [
  "bincode",
  "clap",

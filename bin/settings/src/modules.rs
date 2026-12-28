@@ -8,7 +8,7 @@ pub const MODULES: &[&str] = &[
     "background",
     "dock",
     "locale",
-    "display",
+    "displays",
     "sound",
     "keyboard",
     "pointer",

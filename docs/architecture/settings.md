@@ -27,7 +27,7 @@ The pages need Fluid's `ListItem` with `first`, `last` and `highlighted`.
 | `background` | Background | `io.liri.fluo.background` |
 | `dock` | Dock | `io.liri.fluo.shelf` |
 | `locale` | [Region & Language](#region--language) | `io.liri.fluo.locale`, `locale -a` and localed |
-| `display` | Display brightness | `Fluo.Services.Brightness` |
+| `displays` | Arrangement, resolution, refresh rate, scale and orientation of the screens, and brightness | [`Fluo.Services.Screens`](outputs.md#from-the-settings), `Fluo.Services.Brightness` |
 | `sound` | Output and input devices, volume of applications up to 150%, and sound card profiles | [`Fluo.Services.Audio`](audio.md) |
 | `keyboard` | Layouts and key repeat | `io.liri.fluo.peripherals.keyboard` and XKB's `evdev.lst` |
 | `pointer` | Mouse and touchpad | `io.liri.fluo.peripherals.mouse` and `.touchpad` |
@@ -62,6 +62,10 @@ polkit asks does not leave the account without one.
 
 A page that has settings to lock gives `ModulePage` its `authorization`, an
 `AuthorizedAction`, and reads `unlocked` to enable them.
+
+A page whose changes are applied together gives `ModulePage` a `primaryAction`,
+which floats over the settings as a FAB while it is visible, and `actions` for the
+app bar, such as discarding the changes. `errorMessage` shows below the title.
 
 A module with such pages has `subpage` and `closeSubpage()`, so that Escape and
 the Back key leave the page first.
