@@ -5,6 +5,8 @@ import QtQuick
 import Quickshell
 import Fluo.Session
 
+import qs.Components
+
 // Tells the power dialogs who holds back logging out and switching users, and
 // asks again when a logout was called off. Not for the greeter, which has no
 // session.
@@ -25,7 +27,7 @@ Scope {
         target: Session
 
         function onLogoutBlocked() {
-            PowerState.request(SessionActions.logOut, PowerState.screen ?? Quickshell.screens[0]);
+            PowerState.request(SessionActions.logOut, PowerState.screen ?? ActiveScreen.screen);
         }
     }
 }

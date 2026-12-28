@@ -6,9 +6,9 @@ SPDX-License-Identifier: CC0-1.0
 # The tty backend
 
 The tty backend (`bin/compositor/src/backend/tty.rs`) runs `fluo-compositor`
-on a console: from a display manager, or after a console login. It drives a
-screen with DRM/KMS, renders with GLES on GBM, and reads input with libinput.
-The other backend, winit, shows Fluo as a window in another desktop.
+on a console: from a display manager, or after a console login. It drives the
+screens with DRM/KMS, renders with GLES on GBM, and reads input with libinput.
+The other backend, winit, shows Fluo in windows of another desktop.
 
 It is called tty because of where it runs, as in niri. Anvil calls it udev,
 and cosmic-comp calls it kms, but udev, KMS and libinput are only parts of it.
@@ -101,33 +101,40 @@ requests are dropped, because the host desktop has these keys.
 - **Input.** libinput, assigned to the seat, with devices opened through the
   session, and set up as [their settings](compositor.md#mice-and-touchpads)
   say. Mice and touchpads send relative motion, which moves the pointer and
-  stops at the edges of the output.
+  stops at the edges of the desktop.
 
 ## Screens
 
-Fluo drives **one screen** for now. After every change it picks:
+Fluo drives every connector that is connected and has a mode and a CRTC: the
+built-in panel (eDP, LVDS or DSI) first, and then the others in their order.
+Connectors marked `non-desktop`, such as headsets, are left alone. After every
+change it looks again, stops driving the screens that are gone, and starts with
+the new ones. [Screens](outputs.md) has where they go on the desktop, how
+monitors are identified, and what happens to windows.
 
-1. a connected built-in panel (eDP, LVDS or DSI), or else
-2. the first connected connector,
+Each screen starts in its preferred mode, or else the largest and fastest one,
+at scale 1. [Other programs](outputs.md#setting-screens-up) can change that, and
+turn screens off. If none would be left on, such as after unplugging the only
+one that was, the first is turned on.
 
-which also has a mode and a CRTC. It uses the screen's preferred mode, or else
-the largest and fastest one. When another screen is chosen, Fluo stops driving
-the old one: it unmaps the output, disables the global, and removes it ten
-seconds later, so that clients racing with it don't get a protocol error. Then
-it arranges layers, windows and the lock surface for the new one.
+**CRTCs.** Each screen needs one of its own, from those that can drive its
+connector. Screens keep theirs when others come, unless a new one cannot do
+with another. When there are not enough, the first screens get them. A screen
+that cannot be driven is reported and counts as off, and is tried again when
+something changes.
 
-With the lid closed, the built-in panel is not chosen when another screen is
-usable: that is docking, and the windows move to the other screen as for an
-unplugged one. Opening the lid picks the panel again.
+**The lid.** With the lid closed, the built-in panel is not driven when another
+screen is usable: that is docking, and the windows move to the other screens as
+for an unplugged one. Opening the lid turns the panel on again.
 
-The output is named after the connector (`eDP-1`), with its physical size and
-no make or model, because Fluo reads no EDID. Its scale is 1. The pointer starts
-in the middle of the screen.
+**One of the screens** is special for some things: the built-in panel when it is
+on, or else the first screen. Touchscreens are taken for a part of it, and turn
+with it, and the brightness keys are for its [backlight](#backlight).
 
 ## Blanking
 
-When the user [stays away](compositor.md#idling), Fluo disables the screen's
-planes, connector and CRTC (`DrmCompositor::clear`), and draws nothing until
+When the user [stays away](compositor.md#idling), Fluo disables the planes,
+connector and CRTC of every screen (`DrmCompositor::clear`), and draws nothing until
 input comes back, when the next frame sets the mode again. A lock asked for
 meanwhile is confirmed, because nothing of the session can be seen.
 
@@ -174,7 +181,7 @@ lid is only remembered, and applied when Fluo gets the GPU back.
 
 ## Frames
 
-A screen is `Idle`, `Queued` (waiting for the next vblank), or `QueuedAndDirty`
+Each screen has frames of its own. It is `Idle`, `Queued` (waiting for the next vblank), or `QueuedAndDirty`
 (something changed since).
 
 - A redraw request renders right away when `Idle`. Otherwise it marks the
@@ -186,8 +193,8 @@ A screen is `Idle`, `Queued` (waiting for the next vblank), or `QueuedAndDirty`
   again don't keep the CPU busy.
 - At the vblank, the frame is submitted. Fluo renders again if it was dirty or
   a window animation is running, and goes `Idle` otherwise.
-- While paused, nothing is rendered. A lock is confirmed once a frame was
-  shown, or without a screen, because nothing is visible.
+- While paused, nothing is rendered. A lock is confirmed once every screen
+  has shown a frame, or without a screen, because nothing is visible.
 
 **Cursors.** Named cursors are drawn by Fluo, because no host does it. The
 theme comes from `XCURSOR_THEME` (`default`) and `XCURSOR_SIZE` (24). A
@@ -199,7 +206,7 @@ clients are drawn with the rest of the output.
 
 The brightness keys (`XF86MonBrightnessUp` and `Down`) step the backlight by 5%
 of its range, and never to 0, which turns some panels off. `fluo-backlight`
-(`crates/backlight/`) picks the device of the screen's connector, or else the
+(`crates/backlight/`) picks the device of the [main screen's](#screens) connector, or else the
 first by kind (firmware, platform, raw), reads its current value again, and
 writes the new one through logind's `SetBrightness`, with `fluo-logind`. That
 needs no root and no udev rule. Without a backlight, the keys do nothing. The
@@ -225,16 +232,16 @@ the restored value, whether or not sysfs shows it yet.
 
 ## Current limits
 
-- **One screen and one GPU.** Other screens stay off, and other GPUs unused.
-  Multiple screens come later.
+- **One GPU.** The screens of the others stay off.
 - **logind only.** There is no seatd.
 - **`logind.conf` is not followed** for the keys and the lid: the
   [power settings](compositor.md#power-keys-and-the-lid-switch) say what they do.
 - **The lid is not followed while another session is in front**, because
   libinput is suspended then.
-- **No EDID.** Outputs have no make, model or serial number.
-- **No scale, rotation or color management.**
+- **Touchscreens** are always taken for a part of the main screen, whichever
+  one they are on.
+- **The limits of [screens](outputs.md#current-limits).**
 - **No GPU hotplug**, such as a dock with a GPU.
 - **Not run on hardware yet.** The pieces are tested without a GPU: backend
-  selection, choosing the screen and mode, decoding logind's signals, the
+  selection, choosing the screens, modes and CRTCs, decoding logind's signals, the
   controller against a mock logind, the keys, and pointer motion.

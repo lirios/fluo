@@ -12,6 +12,7 @@ use smithay::{
         Seat,
         pointer::{Focus, GrabStartData},
     },
+    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
         wayland_server::{
@@ -29,6 +30,7 @@ use smithay::{
 };
 
 use crate::{
+    outputs::send_scale,
     state::Aurora,
     window::{Layout, Window, frame::Edges},
 };
@@ -44,6 +46,7 @@ impl Aurora {
             if &root == surface {
                 match window.toplevel() {
                     Some(toplevel) if !toplevel.is_initial_configure_sent() => {
+                        send_scale(surface, self.window_scale(&window));
                         toplevel.send_configure();
                     }
                     _ => self.window_commit(&window),
@@ -169,23 +172,26 @@ impl Aurora {
         let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Some(mut target) = self.output_geometry() else {
-            return;
-        };
-        // Where the geometry of the popup's root surface is on the output
-        let origin = if let Some(window) = self.window_for(&root) {
-            self.space.element_geometry(&window).map(|geometry| {
+        // The output of the popup's root surface, and where the geometry of that
+        // surface is on the desktop
+        let place = if let Some(window) = self.window_for(&root) {
+            self.space.element_geometry(&window).and_then(|geometry| {
                 let insets = window.insets();
-                geometry.loc + Point::from((insets.side, insets.top))
+                let origin = geometry.loc + Point::from((insets.side, insets.top));
+                Some((self.output_for_window(&window)?, origin))
             })
         } else {
-            self.space.outputs().next().and_then(|output| {
+            self.space.outputs().find_map(|output| {
                 let map = layer_map_for_output(output);
                 let layer = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)?;
-                Some(map.layer_geometry(layer)?.loc + target.loc)
+                let origin = map.layer_geometry(layer)?.loc + self.output_geometry(output)?.loc;
+                Some((output.clone(), origin))
             })
         };
-        let Some(origin) = origin else {
+        let Some((output, origin)) = place else {
+            return;
+        };
+        let Some(mut target) = self.output_geometry(&output) else {
             return;
         };
         target.loc -= origin + get_popup_toplevel_coords(&kind);
@@ -300,16 +306,17 @@ impl XdgShellHandler for Aurora {
         self.answer_request(&surface);
     }
 
-    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<WlOutput>) {
         if let Some(window) = self.window_for(surface.wl_surface()) {
-            self.set_fullscreen(&window, true);
+            let output = output.as_ref().and_then(Output::from_resource);
+            self.set_fullscreen(&window, true, output);
         }
         self.answer_request(&surface);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for(surface.wl_surface()) {
-            self.set_fullscreen(&window, false);
+            self.set_fullscreen(&window, false, None);
         }
         self.answer_request(&surface);
     }

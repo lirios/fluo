@@ -11,8 +11,11 @@ mod touch;
 use std::time::Instant;
 
 use smithay::{
-    backend::input::{InputBackend, InputEvent, Switch, SwitchState, SwitchToggleEvent},
+    backend::input::{
+        AbsolutePositionEvent, InputBackend, InputEvent, Switch, SwitchState, SwitchToggleEvent,
+    },
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
     wayland::shell::wlr_layer::Layer,
@@ -58,7 +61,24 @@ pub(crate) enum PowerKey {
     Hibernate,
 }
 
-/// What is under a point of the output.
+/// What the absolute positions of an event are relative to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Positions<'a> {
+    /// The panel of an output, as with a touchscreen, which turns with it
+    Panel(&'a Output),
+    /// An output the way it is seen, as with a window that shows it
+    Upright(&'a Output),
+}
+
+impl Positions<'_> {
+    fn output(&self) -> &Output {
+        match self {
+            Positions::Panel(output) | Positions::Upright(output) => output,
+        }
+    }
+}
+
+/// What is under a point of the desktop.
 pub(crate) enum Target {
     /// The lock screen, the only target while the session is locked.
     Lock(WlSurface, Point<f64, Logical>),
@@ -80,18 +100,50 @@ impl Target {
 }
 
 impl Aurora {
-    /// The window covering the whole output, drawn above the top layer.
-    pub(crate) fn fullscreen_window(&self) -> Option<Window> {
+    /// The window covering a whole output, drawn above the top layer.
+    pub(crate) fn fullscreen_window(&self, output: &Output) -> Option<Window> {
         self.space
             .elements()
-            .next_back()
+            .rev()
+            .find(|window| self.output_for_window(window).as_ref() == Some(output))
             .filter(|window| window.is_fullscreen())
             .cloned()
     }
 
-    fn layer_target(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Target> {
-        let output = self.space.outputs().next()?;
-        let origin = self.space.output_geometry(output)?.loc;
+    /// Where an event with a position is on the desktop.
+    fn absolute_location<B: InputBackend>(
+        &self,
+        event: &impl AbsolutePositionEvent<B>,
+        positions: Option<Positions<'_>>,
+    ) -> Option<Point<f64, Logical>> {
+        let active;
+        let positions = match positions {
+            Some(positions) => positions,
+            None => {
+                active = self.active_output()?;
+                Positions::Panel(&active)
+            }
+        };
+        let output = positions.output();
+        let geometry = self.output_geometry(output)?;
+        let position = match positions {
+            Positions::Upright(_) => event.position_transformed(geometry.size),
+            Positions::Panel(_) => {
+                let transform = output.current_transform();
+                let panel = transform.invert().transform_size(geometry.size);
+                transform.transform_point_in(event.position_transformed(panel), &panel.to_f64())
+            }
+        };
+        Some(geometry.loc.to_f64() + position)
+    }
+
+    fn layer_target(
+        &self,
+        output: &Output,
+        location: Point<f64, Logical>,
+        layers: &[Layer],
+    ) -> Option<Target> {
+        let origin = self.output_geometry(output)?.loc;
         let map = layer_map_for_output(output);
         // layer_under only checks bounding boxes, and a layer with an open popup has one
         // that also covers the empty space between them, so check the real hit instead
@@ -119,20 +171,22 @@ impl Aurora {
         })
     }
 
-    /// Hit test in the same front to back order the output is rendered in.
+    /// Hit test in the same front to back order the outputs are rendered in.
     pub(crate) fn target_at(&self, location: Point<f64, Logical>) -> Option<Target> {
         if self.is_locked() {
             return self.lock_target(location);
         }
-        let above_windows: &[Layer] = if self.fullscreen_window().is_some() {
+        let output = self.output_at(location)?;
+        let above_windows: &[Layer] = if self.fullscreen_window(&output).is_some() {
             &[Layer::Overlay]
         } else {
             &[Layer::Overlay, Layer::Top]
         };
-        self.layer_target(location, above_windows)
+        self.layer_target(&output, location, above_windows)
             .or_else(|| self.window_target(location))
             .or_else(|| {
-                self.layer_target(location, &[Layer::Top, Layer::Bottom, Layer::Background])
+                let below_windows = [Layer::Top, Layer::Bottom, Layer::Background];
+                self.layer_target(&output, location, &below_windows)
             })
     }
 
@@ -148,7 +202,12 @@ impl Aurora {
         }
     }
 
-    pub(crate) fn process_input<B: InputBackend>(&mut self, input: InputEvent<B>) {
+    /// Without `positions`, absolute ones are on the output the user is at.
+    pub(crate) fn process_input<B: InputBackend>(
+        &mut self,
+        input: InputEvent<B>,
+        positions: Option<Positions<'_>>,
+    ) {
         if matches!(
             input,
             InputEvent::Keyboard { .. }
@@ -165,11 +224,13 @@ impl Aurora {
         match input {
             InputEvent::Keyboard { event, .. } => self.keyboard_key::<B>(event),
             InputEvent::PointerMotion { event, .. } => self.pointer_motion_relative::<B>(event),
-            InputEvent::PointerMotionAbsolute { event, .. } => self.pointer_motion::<B>(event),
+            InputEvent::PointerMotionAbsolute { event, .. } => {
+                self.pointer_motion::<B>(event, positions)
+            }
             InputEvent::PointerButton { event, .. } => self.pointer_button::<B>(event),
             InputEvent::PointerAxis { event, .. } => self.pointer_axis::<B>(event),
-            InputEvent::TouchDown { event, .. } => self.touch_down::<B>(event),
-            InputEvent::TouchMotion { event, .. } => self.touch_motion::<B>(event),
+            InputEvent::TouchDown { event, .. } => self.touch_down::<B>(event, positions),
+            InputEvent::TouchMotion { event, .. } => self.touch_motion::<B>(event, positions),
             InputEvent::TouchUp { event, .. } => self.touch_up::<B>(event),
             InputEvent::TouchFrame { .. } => self.seat.get_touch().unwrap().frame(self),
             InputEvent::TouchCancel { .. } => self.cancel_touches(),

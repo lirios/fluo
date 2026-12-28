@@ -8,6 +8,7 @@ use std::time::Instant;
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::{PopupManager, WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
+    output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
@@ -59,6 +60,30 @@ fn layout_area(
     }
 }
 
+/// The visible layer surface of an output that wants the keyboard for itself.
+fn exclusive_layer_on(output: &Output) -> Option<WlSurface> {
+    let map = layer_map_for_output(output);
+    [WlrLayer::Overlay, WlrLayer::Top]
+        .into_iter()
+        .find_map(|layer| {
+            map.layers_on(layer).rev().find_map(|surface| {
+                let wl_surface = surface.wl_surface();
+                let interactivity = with_states(wl_surface, |states| {
+                    states
+                        .cached_state
+                        .get::<LayerSurfaceCachedState>()
+                        .current()
+                        .keyboard_interactivity
+                });
+                let visible =
+                    with_renderer_surface_state(wl_surface, |state| state.buffer().is_some())
+                        .unwrap_or(false);
+                (visible && interactivity == KeyboardInteractivity::Exclusive)
+                    .then(|| wl_surface.clone())
+            })
+        })
+}
+
 impl Aurora {
     pub(crate) fn window_for(&self, surface: &WlSurface) -> Option<Window> {
         self.windows
@@ -92,20 +117,6 @@ impl Aurora {
             .rev()
             .find(|window| window.is_activated())
             .cloned()
-    }
-
-    pub(crate) fn output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
-        let output = self.space.outputs().next()?;
-        self.space.output_geometry(output)
-    }
-
-    /// The part of the output not reserved by panels.
-    pub(crate) fn work_area(&self) -> Option<Rectangle<i32, Logical>> {
-        let output = self.space.outputs().next()?;
-        let origin = self.space.output_geometry(output)?.loc;
-        let mut zone = layer_map_for_output(output).non_exclusive_zone();
-        zone.loc += origin;
-        Some(zone)
     }
 
     /// Move a mapped window without changing the stacking order.
@@ -197,8 +208,11 @@ impl Aurora {
         window.update_state(|state| state.minimized = false);
         let mut location = window.state().hidden_at;
         // The output or the panels may have changed in the meantime
-        if let Some(area) = self.work_area() {
-            let size = window.insets().outer(window.content()).size;
+        let size = window.insets().outer(window.content()).size;
+        if let Some(area) = self
+            .output_for_rect(Rectangle::new(location, size))
+            .and_then(|output| self.work_area(&output))
+        {
             location = clamp_location(location, size, area);
         }
         self.space.map_element(window.clone(), location, false);
@@ -207,21 +221,31 @@ impl Aurora {
         self.animate_window(window, false, previous);
     }
 
-    /// Where the task bar shows a window, or the bottom of the output if unknown.
+    /// Where the task bar of an output shows a window, if it does.
+    fn icon_on(&self, window: &Window, output: &Output) -> Option<Rectangle<i32, Logical>> {
+        let origin = self.output_geometry(output)?.loc;
+        let map = layer_map_for_output(output);
+        window.state().icons.iter().find_map(|icon| {
+            let layer = map.layer_for_surface(&icon.surface, WindowSurfaceType::TOPLEVEL)?;
+            let location = origin + map.layer_geometry(layer)?.loc + icon.rect.loc;
+            Some(Rectangle::new(location, icon.rect.size))
+        })
+    }
+
+    /// Where a window goes when it is minimized, and comes back from: its icon
+    /// in the task bar of its own output, whichever one was clicked, so that it
+    /// does not cross outputs. Or else in any, or the bottom of its output.
     pub(crate) fn icon_area(&self, window: &Window) -> Rectangle<i32, Logical> {
-        let icon = window.state().icon.clone();
-        let on_panel = icon.and_then(|icon| {
-            self.space.outputs().find_map(|output| {
-                let map = layer_map_for_output(output);
-                let layer = map.layer_for_surface(&icon.surface, WindowSurfaceType::TOPLEVEL)?;
-                let origin =
-                    self.space.output_geometry(output)?.loc + map.layer_geometry(layer)?.loc;
-                Some(Rectangle::new(origin + icon.rect.loc, icon.rect.size))
-            })
-        });
+        let own = self.output_for_window(window);
+        let on_panel = own
+            .iter()
+            .chain(self.space.outputs())
+            .find_map(|output| self.icon_on(window, output));
         on_panel.unwrap_or_else(|| {
             const SIZE: i32 = 48;
-            let output = self.output_geometry().unwrap_or_default();
+            let output = own
+                .and_then(|output| self.output_geometry(&output))
+                .unwrap_or_default();
             let location =
                 output.loc + Point::from(((output.size.w - SIZE) / 2, output.size.h - SIZE));
             Rectangle::new(location, (SIZE, SIZE).into())
@@ -250,7 +274,7 @@ impl Aurora {
             .any(|window| window.state().animation.is_some())
     }
 
-    fn parent_of(&self, window: &Window) -> Option<Window> {
+    pub(crate) fn parent_of(&self, window: &Window) -> Option<Window> {
         self.windows
             .iter()
             .find(|parent| window.is_child_of(parent))
@@ -299,28 +323,16 @@ impl Aurora {
         }
     }
 
+    /// The layer surface that holds the keyboard, on the output the user is at
+    /// if there is one.
     fn exclusive_layer(&self) -> Option<WlSurface> {
-        let output = self.space.outputs().next()?;
-        let map = layer_map_for_output(output);
-        [WlrLayer::Overlay, WlrLayer::Top]
-            .into_iter()
-            .find_map(|layer| {
-                map.layers_on(layer).rev().find_map(|surface| {
-                    let wl_surface = surface.wl_surface();
-                    let interactivity = with_states(wl_surface, |states| {
-                        states
-                            .cached_state
-                            .get::<LayerSurfaceCachedState>()
-                            .current()
-                            .keyboard_interactivity
-                    });
-                    let visible =
-                        with_renderer_surface_state(wl_surface, |state| state.buffer().is_some())
-                            .unwrap_or(false);
-                    (visible && interactivity == KeyboardInteractivity::Exclusive)
-                        .then(|| wl_surface.clone())
-                })
-            })
+        let active = self.active_output()?;
+        exclusive_layer_on(&active).or_else(|| {
+            self.space
+                .outputs()
+                .filter(|output| **output != active)
+                .find_map(exclusive_layer_on)
+        })
     }
 
     /// Give exclusive layer surfaces the keyboard, and take it back once they are gone.
@@ -373,7 +385,10 @@ impl Aurora {
     }
 
     fn map_window(&mut self, window: &Window) {
-        let Some(area) = self.work_area() else {
+        let Some(output) = self.output_for_window(window) else {
+            return;
+        };
+        let Some(area) = self.work_area(&output) else {
             return;
         };
         let size = window.insets().outer(window.content()).size;
@@ -392,7 +407,11 @@ impl Aurora {
                     + Point::from(((parent.size.w - size.w) / 2, (parent.size.h - size.h) / 2))
             }
             None => {
-                let step = (self.space.elements().count() % CASCADE_COUNT) as i32 + 1;
+                let others = self
+                    .space
+                    .elements()
+                    .filter(|other| self.output_for_window(other).as_ref() == Some(&output));
+                let step = (others.count() % CASCADE_COUNT) as i32 + 1;
                 area.loc + Point::from((step * CASCADE_STEP, step * CASCADE_STEP))
             }
         };
@@ -408,7 +427,7 @@ impl Aurora {
                 });
             }
         });
-        let start = match self.output_geometry() {
+        let start = match self.output_geometry(&output) {
             Some(output) if window.is_fullscreen() => output.loc,
             _ => layout_area(window.state().layout, area).map_or(location, |area| area.loc),
         };
@@ -421,10 +440,11 @@ impl Aurora {
         self.space.unmap_elem(window);
         window.update_state(|state| {
             // Task bars keep their entry, so they will not send the icon again
-            let (listing, icon) = (state.listing.take(), state.icon.take());
+            let listing = state.listing.take();
+            let icons = std::mem::take(&mut state.icons);
             *state = Default::default();
             state.listing = listing;
-            state.icon = icon;
+            state.icons = icons;
         });
         if was_active {
             self.focus_topmost();
@@ -509,9 +529,11 @@ impl Aurora {
 
     pub(crate) fn set_layout(&mut self, window: &Window, layout: Layout) {
         if window.state().layout != layout {
+            // From where it is before it is arranged differently
+            let output = self.output_for_window(window);
             self.save_floating_geometry(window);
             window.update_state(|state| state.layout = layout);
-            self.apply_layout(window);
+            self.apply_layout(window, output);
         }
         self.wlr_toplevel_sync(window);
     }
@@ -524,13 +546,23 @@ impl Aurora {
         self.set_layout(window, layout);
     }
 
-    pub(crate) fn set_fullscreen(&mut self, window: &Window, fullscreen: bool) {
-        if window.is_fullscreen() != fullscreen {
+    /// `wanted` is the output to cover, or nothing for the one the window is on.
+    pub(crate) fn set_fullscreen(
+        &mut self,
+        window: &Window,
+        fullscreen: bool,
+        wanted: Option<Output>,
+    ) {
+        let current = self.output_for_window(window);
+        let output = wanted
+            .filter(|output| fullscreen && self.output_geometry(output).is_some())
+            .or_else(|| current.clone());
+        if window.is_fullscreen() != fullscreen || output != current {
             if fullscreen {
                 self.save_floating_geometry(window);
             }
             window.set_fullscreen_state(fullscreen);
-            self.apply_layout(window);
+            self.apply_layout(window, output);
             if fullscreen && window.state().mapped && !window.state().minimized {
                 self.activate_window(window);
             }
@@ -542,15 +574,26 @@ impl Aurora {
     /// keeps whatever the user gave it.
     pub(crate) fn reapply_arrangement(&mut self, window: &Window) {
         if window.is_fullscreen() || window.state().layout != Layout::Floating {
-            self.apply_layout(window);
+            let output = self.output_for_window(window);
+            self.apply_layout(window, output);
         }
     }
 
-    /// Configure and position a window according to its layout and fullscreen state.
-    pub(crate) fn apply_layout(&mut self, window: &Window) {
-        let (Some(output), Some(work_area)) = (self.output_geometry(), self.work_area()) else {
+    /// Configure and position a window according to its layout and fullscreen
+    /// state, on `target`.
+    fn apply_layout(&mut self, window: &Window, target: Option<Output>) {
+        let Some(target) = target else {
             return;
         };
+        let (Some(output), Some(work_area)) =
+            (self.output_geometry(&target), self.work_area(&target))
+        else {
+            return;
+        };
+        if !window.state().mapped {
+            // It is given the size for this one, so it has to open there
+            window.update_state(|state| state.wanted_output = Some(target.downgrade()));
+        }
         let fullscreen = window.is_fullscreen();
         let (layout, restore) = {
             let state = window.state();
@@ -567,7 +610,13 @@ impl Aurora {
                 .map(|restore| restore.size)
                 .filter(|size| size.w > 0);
             let location = restore.map(|restore| {
-                clamp_location(restore.location, size.unwrap_or_default(), work_area)
+                let size = size.unwrap_or_default();
+                // It may have filled another output than the one it goes back to
+                let area = self
+                    .output_for_rect(Rectangle::new(restore.location, size))
+                    .and_then(|output| self.work_area(&output))
+                    .unwrap_or(work_area);
+                clamp_location(restore.location, size, area)
             });
             (size, location)
         };
@@ -583,14 +632,15 @@ impl Aurora {
         }
     }
 
-    /// Rearrange windows after the output or the reserved areas changed.
+    /// Rearrange windows after the outputs or the reserved areas changed.
     pub(crate) fn rearrange_windows(&mut self) {
-        let Some(area) = self.work_area() else {
-            return;
-        };
         for window in self.space.elements().cloned().collect::<Vec<_>>() {
+            let output = self.output_for_window(&window);
+            let Some(area) = output.as_ref().and_then(|output| self.work_area(output)) else {
+                continue;
+            };
             if window.is_fullscreen() || window.state().layout != Layout::Floating {
-                self.apply_layout(&window);
+                self.apply_layout(&window, output);
             } else if let Some(geometry) = self.space.element_geometry(&window) {
                 let location = clamp_location(geometry.loc, geometry.size, area);
                 self.move_window(&window, location);

@@ -109,7 +109,7 @@ fn a_locked_session_takes_no_input() {
     let (lock_object, _surface, _role) = lock(&mut harness);
 
     assert_eq!(harness.client.recorded.lock_size, (1280, 720));
-    let lock_surface = harness.aurora.lock_surface();
+    let lock_surface = harness.aurora.lock_surface(&harness.first());
     assert!(lock_surface.is_some());
     assert_eq!(focus(&harness), lock_surface);
     assert!(!first.is_activated() && !second.is_activated());
@@ -209,21 +209,24 @@ fn locking_dismisses_popups() {
     assert_eq!(harness.client.recorded.dismissed_popups, 1);
     let keyboard = harness.aurora.seat.get_keyboard().unwrap();
     assert!(!keyboard.is_grabbed());
-    assert_eq!(focus(&harness), harness.aurora.lock_surface());
+    assert_eq!(
+        focus(&harness),
+        harness.aurora.lock_surface(&harness.first())
+    );
 }
 
 #[test]
 fn a_second_lock_is_refused() {
     let mut harness = Harness::shell();
     lock(&mut harness);
-    let first = harness.aurora.lock_surface();
+    let first = harness.aurora.lock_surface(&harness.first());
 
     let _second = harness.client.lock();
     harness.roundtrip();
 
     assert_eq!(harness.client.recorded.refused_locks, 1);
     assert!(harness.aurora.is_locked());
-    assert_eq!(harness.aurora.lock_surface(), first);
+    assert_eq!(harness.aurora.lock_surface(&harness.first()), first);
 }
 
 #[test]
@@ -234,12 +237,15 @@ fn the_session_stays_locked_until_a_new_shell_unlocks_it() {
     // The shell goes away
     harness.connect(ClientState::shell());
     assert!(harness.aurora.is_locked());
-    assert!(harness.aurora.lock_surface().is_none());
+    assert!(harness.aurora.lock_surface(&harness.first()).is_none());
 
     // Its replacement takes the lock over
     let (new_lock, _surface, _role) = lock(&mut harness);
     assert_eq!(harness.client.recorded.locked, 1);
-    assert_eq!(focus(&harness), harness.aurora.lock_surface());
+    assert_eq!(
+        focus(&harness),
+        harness.aurora.lock_surface(&harness.first())
+    );
 
     new_lock.unlock_and_destroy();
     harness.roundtrip();
@@ -409,14 +415,16 @@ fn the_library_of_the_shell_talks_to_the_compositor() {
         assert!(start.elapsed() < Duration::from_secs(5), "no link");
         std::thread::yield_now();
     };
-    let event = loop {
+    let next = |harness: &mut Harness| loop {
         harness.serve();
         match heard.recv_timeout(Duration::from_millis(10)) {
             Ok(event) => break event,
             Err(_) => assert!(start.elapsed() < Duration::from_secs(5), "no event"),
         }
     };
-    assert_eq!(event, Event::PowerMenu { serial });
+    let name = "test".into();
+    assert_eq!(next(&mut harness), Event::ActiveOutput { name });
+    assert_eq!(next(&mut harness), Event::PowerMenu { serial });
     assert!(harness.aurora.power_menu_pending(serial));
 
     link.power_menu_shown(serial);

@@ -6,6 +6,8 @@ import Quickshell
 import Quickshell.Wayland
 import Fluid as MD
 
+import qs.Components
+
 // On-screen display, or system overlay: feedback for the volume and brightness
 // keys in the middle of the screen, above everything and taking no input
 PanelWindow {
@@ -14,8 +16,12 @@ PanelWindow {
     // Room around the card for its shadow
     readonly property real shadowMargin: MD.Tokens.measurement.space200
 
+    // Where the user is when it appears
+    property ShellScreen chosenScreen: null
+    property bool shown: false
+
     // Without anchors, the compositor centers it
-    screen: Quickshell.screens[0] ?? null
+    screen: ActiveScreen.present(chosenScreen)
 
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "fluo:osd"
@@ -28,7 +34,18 @@ PanelWindow {
     color: "transparent"
 
     // The window stays mapped until the card has faded out
-    visible: OsdState.shown || card.opacity > 0
+    visible: shown || card.opacity > 0
+
+    Connections {
+        target: OsdState
+
+        function onShownChanged() {
+            // Before the window is mapped
+            if (OsdState.shown)
+                osd.chosenScreen = ActiveScreen.screen;
+            osd.shown = OsdState.shown;
+        }
+    }
 
     OsdCard {
         id: card
@@ -40,7 +57,7 @@ PanelWindow {
         progressVisible: OsdState.progressVisible
         value: OsdState.value
 
-        opacity: OsdState.shown ? 1 : 0
+        opacity: osd.shown ? 1 : 0
 
         Behavior on opacity {
             NumberAnimation {

@@ -7,6 +7,7 @@ pub(crate) mod dmabuf;
 mod foreign_toplevel_list;
 mod idle;
 mod layer_shell;
+mod output_management;
 mod session_lock;
 mod shell_link;
 mod shortcuts_inhibit;
@@ -15,6 +16,7 @@ mod xdg_shell;
 
 pub(crate) use compositor::ClientState;
 pub(crate) use idle::create_idle_notifier;
+pub(crate) use output_management::{OutputManagement, ScreenBackend};
 pub(crate) use session_lock::{SessionLock, lock_manager};
 pub(crate) use shell_link::ShellLink;
 pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;
@@ -22,9 +24,13 @@ pub(crate) use wlr_foreign_toplevel::WlrForeignToplevelState;
 use smithay::{
     delegate_cursor_shape, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
     input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
+    output::Output,
     reexports::wayland_server::{
         Resource,
-        protocol::{wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_surface::WlSurface},
+        protocol::{
+            wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput,
+            wl_surface::WlSurface,
+        },
     },
     wayland::{
         buffer::BufferHandler,
@@ -101,7 +107,11 @@ impl ClientDndGrabHandler for Aurora {
 
 impl ServerDndGrabHandler for Aurora {}
 
-impl OutputHandler for Aurora {}
+impl OutputHandler for Aurora {
+    fn output_bound(&mut self, output: Output, wl_output: WlOutput) {
+        self.wlr_toplevel_output_bound(&output, &wl_output);
+    }
+}
 
 // Required by cursor-shape, which also serves tablet tools
 impl TabletSeatHandler for Aurora {}

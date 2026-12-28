@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! ext-session-lock. While locked, only the lock surface is drawn and takes input.
+//! ext-session-lock. While locked, only the lock surfaces, one for each
+//! output, are drawn and take input.
 //!
 //! The session stays locked until the lock client asks to unlock: if it goes away
 //! the screen stays blank, and a new lock client can take over.
@@ -15,6 +16,7 @@ use smithay::{
     delegate_session_lock,
     desktop::{WindowSurfaceType, utils::under_from_surface_tree},
     input::pointer::{CursorImageStatus, Focus, GrabStartData},
+    output::Output,
     reexports::{
         wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1,
         wayland_server::{
@@ -24,7 +26,7 @@ use smithay::{
     },
     utils::{Logical, Point, SERIAL_COUNTER},
     wayland::{
-        compositor::{BufferAssignment, SurfaceAttributes, get_role, with_states},
+        compositor::{BufferAssignment, SurfaceAttributes, get_parent, get_role, with_states},
         session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
     },
 };
@@ -32,6 +34,7 @@ use smithay::{
 use super::ClientState;
 use crate::{
     input::{Target, grabs::DetachGrab},
+    outputs::send_scale,
     state::Aurora,
 };
 
@@ -39,9 +42,11 @@ const LOCK_SURFACE_ROLE: &str = "ext_session_lock_surface_v1";
 
 pub(crate) struct SessionLock {
     lock: ExtSessionLockV1,
-    /// Held until a frame hiding the session has been shown.
+    /// Held until every output has shown a frame hiding the session.
     pending: Option<SessionLocker>,
-    surface: Option<LockSurface>,
+    /// The outputs that have shown one.
+    hidden: Vec<Output>,
+    surfaces: Vec<(Output, LockSurface)>,
 }
 
 /// Only the shell may lock the session, since whoever can lock it can unlock it.
@@ -58,16 +63,33 @@ impl Aurora {
         self.lock.is_some()
     }
 
-    pub(crate) fn lock_surface(&self) -> Option<WlSurface> {
-        let surface = self.lock.as_ref()?.surface.as_ref()?;
-        surface.alive().then(|| surface.wl_surface().clone())
+    /// The lock surfaces that are there, with their output.
+    fn lock_surfaces(&self) -> impl Iterator<Item = (&Output, &LockSurface)> {
+        self.lock
+            .iter()
+            .flat_map(|lock| &lock.surfaces)
+            .filter(|(_, surface)| surface.alive())
+            .map(|(output, surface)| (output, surface))
     }
 
-    /// The lock surface at `location`, which covers the output.
+    /// The lock surface that covers an output.
+    pub(crate) fn lock_surface(&self, output: &Output) -> Option<WlSurface> {
+        self.lock_surfaces()
+            .find(|(other, _)| *other == output)
+            .map(|(_, surface)| surface.wl_surface().clone())
+    }
+
+    pub(crate) fn is_lock_surface(&self, surface: &WlSurface) -> bool {
+        self.lock_surfaces()
+            .any(|(_, lock)| lock.wl_surface() == surface)
+    }
+
+    /// The lock surface at `location`.
     pub(crate) fn lock_target(&self, location: Point<f64, Logical>) -> Option<Target> {
-        let origin = self.output_geometry()?.loc;
+        let output = self.output_at(location)?;
+        let origin = self.output_geometry(&output)?.loc;
         let (surface, offset) = under_from_surface_tree(
-            &self.lock_surface()?,
+            &self.lock_surface(&output)?,
             location - origin.to_f64(),
             (0, 0),
             WindowSurfaceType::ALL,
@@ -75,8 +97,52 @@ impl Aurora {
         Some(Target::Lock(surface, (origin + offset).to_f64()))
     }
 
-    /// Tell the lock client that the session is hidden. To be called once a
-    /// frame without the session has been shown.
+    /// Give the keyboard to the lock surface that `surface` is, or is part of.
+    pub(crate) fn focus_lock_surface(&mut self, surface: &WlSurface) {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let keyboard = self.seat.get_keyboard().unwrap();
+        if self.is_lock_surface(&root) && keyboard.current_focus().as_ref() != Some(&root) {
+            keyboard.set_focus(self, Some(root), SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Whether an output still has to show a frame for a lock to be confirmed.
+    pub(crate) fn is_lock_pending(&self) -> bool {
+        self.lock
+            .as_ref()
+            .is_some_and(|lock| lock.pending.is_some())
+    }
+
+    /// An output has shown a frame without the session. The lock client is
+    /// told that the session is hidden once all of them have.
+    pub(crate) fn confirm_lock_on(&mut self, output: &Output) {
+        let Some(lock) = self.lock.as_mut().filter(|lock| lock.pending.is_some()) else {
+            return;
+        };
+        if !lock.hidden.contains(output) {
+            lock.hidden.push(output.clone());
+        }
+        self.confirm_lock_if_hidden();
+    }
+
+    fn confirm_lock_if_hidden(&mut self) {
+        let hidden = |lock: &SessionLock| {
+            self.space.outputs().next().is_some()
+                && self
+                    .space
+                    .outputs()
+                    .all(|output| lock.hidden.contains(output))
+        };
+        if self.lock.as_ref().is_some_and(hidden) {
+            self.confirm_lock();
+        }
+    }
+
+    /// Tell the lock client that the session is hidden, on every output. To be
+    /// called directly only when nothing of the session can be seen at all.
     pub(crate) fn confirm_lock(&mut self) {
         if let Some(locker) = self.lock.as_mut().and_then(|lock| lock.pending.take()) {
             locker.lock();
@@ -101,17 +167,52 @@ impl Aurora {
         });
     }
 
-    /// Make the lock surface cover the output.
-    pub(crate) fn configure_lock_surface(&mut self) {
-        let surface = self.lock.as_ref().and_then(|lock| lock.surface.as_ref());
-        if let Some(surface) = surface.filter(|surface| surface.alive()) {
-            self.set_lock_surface_size(surface);
-            surface.send_configure();
+    /// Make the lock surfaces follow the outputs: they cover theirs, and the
+    /// keyboard does not stay on one that is gone.
+    pub(crate) fn refresh_lock_outputs(&mut self) {
+        let Some(lock) = self.lock.as_mut() else {
+            return;
+        };
+        let space = &self.space;
+        let is_on = |output: &Output| space.output_geometry(output).is_some();
+        lock.surfaces.retain(|(output, _)| is_on(output));
+        // One that is turned on again starts over
+        lock.hidden.retain(is_on);
+        for (output, surface) in self.lock_surfaces() {
+            let size = surface.with_pending_state(|state| state.size);
+            self.set_lock_surface_size(output, surface);
+            if size != surface.with_pending_state(|state| state.size) {
+                surface.send_configure();
+            }
+        }
+        self.confirm_lock_if_hidden();
+        self.ensure_lock_focus();
+    }
+
+    /// Give the keyboard to the lock surface of the output the user is at, or
+    /// else to any, unless one has it.
+    fn ensure_lock_focus(&mut self) {
+        let keyboard = self.seat.get_keyboard().unwrap();
+        if keyboard
+            .current_focus()
+            .is_some_and(|focus| self.is_lock_surface(&focus))
+        {
+            return;
+        }
+        let surface = self
+            .active_output()
+            .and_then(|output| self.lock_surface(&output))
+            .or_else(|| {
+                let (_, surface) = self.lock_surfaces().next()?;
+                Some(surface.wl_surface().clone())
+            });
+        if surface.is_some() {
+            keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }
     }
 
-    fn set_lock_surface_size(&self, surface: &LockSurface) {
-        if let Some(geometry) = self.output_geometry() {
+    fn set_lock_surface_size(&self, output: &Output, surface: &LockSurface) {
+        if let Some(geometry) = self.output_geometry(output) {
             let size = (geometry.size.w as u32, geometry.size.h as u32);
             surface.with_pending_state(|state| state.size = Some(size.into()));
         }
@@ -174,7 +275,8 @@ impl SessionLockHandler for Aurora {
         self.lock = Some(SessionLock {
             lock: confirmation.ext_session_lock().clone(),
             pending: Some(confirmation),
-            surface: None,
+            hidden: Vec::new(),
+            surfaces: Vec::new(),
         });
         self.layer_has_focus = false;
         self.release_input();
@@ -198,21 +300,27 @@ impl SessionLockHandler for Aurora {
             .lock
             .as_ref()
             .is_some_and(|lock| lock.lock.id().same_client_as(&surface.wl_surface().id()));
-        // There is a single output
-        let Some(current) = self.space.outputs().next().cloned() else {
+        let Some(output) =
+            Output::from_resource(&output).filter(|output| self.output_geometry(output).is_some())
+        else {
             return;
         };
-        if !owned || !current.owns(&output) {
+        if !owned {
             return;
         }
-        self.set_lock_surface_size(&surface);
-        current.enter(surface.wl_surface());
+        self.set_lock_surface_size(&output, &surface);
+        output.enter(surface.wl_surface());
+        send_scale(surface.wl_surface(), output.current_scale().integer_scale());
         let wl_surface = surface.wl_surface().clone();
         if let Some(lock) = self.lock.as_mut() {
-            lock.surface = Some(surface);
+            lock.surfaces.retain(|(other, _)| *other != output);
+            lock.surfaces.push((output.clone(), surface));
         }
-        let keyboard = self.seat.get_keyboard().unwrap();
-        keyboard.set_focus(self, Some(wl_surface), SERIAL_COUNTER.next_serial());
+        // Where the user is, whichever comes first
+        if self.active_output().as_ref() == Some(&output) {
+            self.focus_lock_surface(&wl_surface);
+        }
+        self.ensure_lock_focus();
     }
 }
 

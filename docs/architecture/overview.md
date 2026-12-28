@@ -64,6 +64,7 @@ do this already.
 
 - [The compositor](compositor.md): windows, the shell process, input devices, idling and power keys
 - [The tty backend](tty-backend.md): running on a console
+- [Screens](outputs.md): several screens, setting them up, and simulating them
 - [The shell link](shell-link.md): the protocol between the compositor and the shell
 - [Keybindings](keybindings.md): keyboard shortcuts
 - [Polkit](polkit.md): the shell's authentication agent, and locking pages

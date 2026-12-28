@@ -122,7 +122,9 @@ pub(crate) fn run<B: 'static>(
             signal.stop();
         }
         runtime.aurora.update_idle_inhibition(Instant::now());
+        runtime.aurora.remove_retired_globals(Instant::now());
         fulfil(runtime);
+        runtime.aurora.sync_output_management();
         if std::mem::take(&mut runtime.redraw) {
             redraw(runtime);
         }

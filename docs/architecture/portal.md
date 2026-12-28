@@ -460,7 +460,8 @@ shell, which the user asks for:
   press meant for what was there before does no harm.
 - **They give way** to the power dialogs, and come back after them, so that the
   power button always shows something. While another dialog is open, they wait.
-- **They go on the first screen**, and the other screens are dimmed.
+- **They go on [the screen the user is at](outputs.md#the-active-output)**, and
+  the other screens are dimmed.
 
 ## Not implemented
 
@@ -519,7 +520,7 @@ tested without a session is the dialogs themselves.
 ## Current limits
 
 - **Dialogs:** the interfaces that show one need the shell to run.
-- **The dialogs** go on the first screen only, and not on the lock screen: they
+- **The dialogs** go on one screen only, and not on the lock screen: they
   wait under it.
 - **`AppChooser`** returns no activation token, so the chosen application may
   not come to the front.

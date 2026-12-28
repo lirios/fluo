@@ -53,6 +53,9 @@ pub enum Event {
     },
     /// A brightness key set the screen to this much of its maximum
     Brightness { percent: u32 },
+    /// The user is at another output, whose name this is. What follows is
+    /// meant for it.
+    ActiveOutput { name: String },
 }
 
 #[derive(Debug)]
@@ -212,6 +215,7 @@ impl<F: FnMut(Event) -> bool> Dispatch<FluoShellV1, ()> for State<F> {
                 time,
             },
             fluo_shell_v1::Event::Brightness { percent } => Event::Brightness { percent },
+            fluo_shell_v1::Event::ActiveOutput { name } => Event::ActiveOutput { name },
             _ => return,
         };
         // What came with the one that said no is not heard either
@@ -324,6 +328,7 @@ mod tests {
                                 link.shortcut(name.clone(), state, *time);
                             }
                             Event::Brightness { percent } => link.brightness(*percent),
+                            Event::ActiveOutput { name } => link.active_output(name.clone()),
                         }
                     }
                     asked = true;
@@ -389,6 +394,21 @@ mod tests {
         let (events, heard) = mpsc::channel();
         let _link = Link::connect(client, move |event| events.send(event).is_ok()).unwrap();
 
+        assert_eq!(wait_for(&heard), Event::Brightness { percent: 40 });
+    }
+
+    #[test]
+    fn the_shell_hears_which_output_the_user_is_at_before_what_is_for_it() {
+        let (server, client) = UnixStream::pair().unwrap();
+        let output = Event::ActiveOutput {
+            name: "DP-1".into(),
+        };
+        let asks = vec![output.clone(), Event::Brightness { percent: 40 }];
+        let (_shown, _stop) = serve(server, true, asks);
+        let (events, heard) = mpsc::channel();
+        let _link = Link::connect(client, move |event| events.send(event).is_ok()).unwrap();
+
+        assert_eq!(wait_for(&heard), output);
         assert_eq!(wait_for(&heard), Event::Brightness { percent: 40 });
     }
 

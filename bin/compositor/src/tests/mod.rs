@@ -7,17 +7,23 @@ mod client;
 mod idle;
 mod input;
 mod keyboard;
+mod outputs;
 mod session_lock;
 mod shortcuts;
 
-use std::{os::unix::net::UnixStream, sync::Arc, thread, time::Instant};
+use std::{
+    os::unix::net::UnixStream,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use fluo_backlight::Step;
 use smithay::{
     backend::input::{
         AxisRelativeDirection, ButtonState, InputEvent, KeyState, Switch, SwitchState,
     },
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output},
     reexports::wayland_server::{Display, Resource},
     utils::{Logical, Point, Rectangle},
 };
@@ -31,9 +37,11 @@ use self::{
     input::Backend,
 };
 use crate::{
+    edid::Monitor,
     handlers::ClientState,
-    input::{BackendRequest, PowerKey},
+    input::{BackendRequest, Positions, PowerKey},
     keybindings::Bindings,
+    outputs::Screen,
     state::Aurora,
     window::{
         Layout, Window, animation,
@@ -68,6 +76,25 @@ const KEY_BRIGHTNESSDOWN: u32 = 224;
 const KEY_BRIGHTNESSUP: u32 = 225;
 const KEY_META: u32 = 125;
 
+/// A screen that was plugged in.
+fn screen(name: &str, size: (i32, i32)) -> Screen {
+    let monitor = Monitor {
+        make: Some("Liri".into()),
+        model: Some(name.into()),
+        serial: Some(format!("{name}-serial")),
+        size_mm: (300, 200),
+        mode: None,
+    };
+    let output = monitor.output(name.into());
+    let mode = Mode {
+        size: size.into(),
+        refresh: 60_000,
+    };
+    output.set_preferred(mode);
+    output.change_current_state(Some(mode), None, None, None);
+    Screen::new(output, monitor.serial)
+}
+
 struct Harness {
     display: Display<Aurora>,
     aurora: Aurora,
@@ -86,25 +113,18 @@ impl Harness {
     }
 
     fn with_client(client_state: ClientState) -> Self {
+        Self::with_screens(client_state, &[("test", (1280, 720))])
+    }
+
+    /// A harness with screens of these names and sizes, from left to right.
+    fn with_screens(client_state: ClientState, screens: &[(&str, (i32, i32))]) -> Self {
         let display = Display::new().unwrap();
         let mut aurora = Aurora::new(&display.handle()).unwrap();
         aurora.bindings = Bindings::installed(&[]);
-        let output = Output::new(
-            "test".into(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Liri".into(),
-                model: "test".into(),
-            },
-        );
-        let mode = Mode {
-            size: (1280, 720).into(),
-            refresh: 60_000,
-        };
-        output.create_global::<Aurora>(&display.handle());
-        output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
-        aurora.space.map_output(&output, (0, 0));
+        for (index, (name, size)) in screens.iter().enumerate() {
+            aurora.screens.insert(index, screen(name, *size));
+        }
+        aurora.layout_screens();
 
         let mut harness = Self {
             display,
@@ -114,6 +134,28 @@ impl Harness {
         };
         harness.connect(client_state);
         harness
+    }
+
+    fn output(&self, name: &str) -> Output {
+        self.aurora.screens.find(name).unwrap().output.clone()
+    }
+
+    /// The first output, which starts where the desktop does.
+    fn first(&self) -> Output {
+        self.aurora.screens.iter().next().unwrap().output.clone()
+    }
+
+    fn input(&mut self, event: InputEvent<Backend>) {
+        let first = self.aurora.screens.iter().next();
+        let first = first.map(|screen| screen.output.clone());
+        self.aurora
+            .process_input(event, first.as_ref().map(Positions::Upright));
+    }
+
+    /// What the backend does before it draws.
+    fn refresh(&mut self) {
+        self.aurora.refresh_desktop(Duration::ZERO);
+        self.roundtrip();
     }
 
     /// Replace the client with a new one, disconnecting the old one.
@@ -198,26 +240,24 @@ impl Harness {
     fn motion(&mut self, location: impl Into<Point<i32, Logical>>) {
         let location = location.into();
         self.time += 1000;
-        self.aurora
-            .process_input::<Backend>(InputEvent::PointerMotionAbsolute {
-                event: input::Motion {
-                    x: location.x as f64,
-                    y: location.y as f64,
-                    time: self.time,
-                },
-            });
+        self.input(InputEvent::PointerMotionAbsolute {
+            event: input::Motion {
+                x: location.x as f64,
+                y: location.y as f64,
+                time: self.time,
+            },
+        });
     }
 
     fn relative_motion(&mut self, by: (f64, f64)) {
         self.time += 1000;
-        self.aurora
-            .process_input::<Backend>(InputEvent::PointerMotion {
-                event: input::RelativeMotion {
-                    dx: by.0,
-                    dy: by.1,
-                    time: self.time,
-                },
-            });
+        self.input(InputEvent::PointerMotion {
+            event: input::RelativeMotion {
+                dx: by.0,
+                dy: by.1,
+                time: self.time,
+            },
+        });
     }
 
     fn pointer_location(&self) -> Point<f64, Logical> {
@@ -226,14 +266,13 @@ impl Harness {
 
     fn button(&mut self, state: ButtonState) {
         self.time += 1;
-        self.aurora
-            .process_input::<Backend>(InputEvent::PointerButton {
-                event: input::Button {
-                    code: LEFT,
-                    state,
-                    time: self.time,
-                },
-            });
+        self.input(InputEvent::PointerButton {
+            event: input::Button {
+                code: LEFT,
+                state,
+                time: self.time,
+            },
+        });
     }
 
     fn click(&mut self, location: impl Into<Point<i32, Logical>>) {
@@ -259,31 +298,30 @@ impl Harness {
     ) {
         let location = location.into();
         self.time += 1;
+        let time = self.time;
         let touch = || input::Touch {
             x: location.x as f64,
             y: location.y as f64,
-            time: self.time,
+            time,
         };
-        self.aurora.process_input::<Backend>(event(touch()));
-        self.aurora
-            .process_input::<Backend>(InputEvent::TouchFrame { event: touch() });
+        self.input(event(touch()));
+        self.input(InputEvent::TouchFrame { event: touch() });
     }
 
     fn scroll(&mut self, direction: AxisRelativeDirection) {
         self.time += 1;
-        self.aurora
-            .process_input::<Backend>(InputEvent::PointerAxis {
-                event: input::Wheel {
-                    direction,
-                    time: self.time,
-                },
-            });
+        self.input(InputEvent::PointerAxis {
+            event: input::Wheel {
+                direction,
+                time: self.time,
+            },
+        });
         self.roundtrip();
     }
 
     fn key(&mut self, code: u32, state: KeyState) {
         self.time += 1;
-        self.aurora.process_input::<Backend>(InputEvent::Keyboard {
+        self.input(InputEvent::Keyboard {
             event: input::Key {
                 code,
                 state,
@@ -294,14 +332,13 @@ impl Harness {
 
     fn switch(&mut self, switch: Switch, state: SwitchState) {
         self.time += 1;
-        self.aurora
-            .process_input::<Backend>(InputEvent::SwitchToggle {
-                event: input::SwitchToggle {
-                    switch,
-                    state,
-                    time: self.time,
-                },
-            });
+        self.input(InputEvent::SwitchToggle {
+            event: input::SwitchToggle {
+                switch,
+                state,
+                time: self.time,
+            },
+        });
     }
 
     fn shortcut(&mut self, modifier: u32, key: u32) {
@@ -451,13 +488,13 @@ fn dragging_the_left_border_keeps_the_right_edge() {
     let mut harness = Harness::new();
     let (surface, window) = harness.open(true);
     let before = harness.geometry(&window);
-    harness.drag(before.loc + Point::from((-2, 150)), (-50, 0));
+    harness.drag(before.loc + Point::from((-2, 150)), (-20, 0));
     harness.draw(0, &surface, (400, 300));
     harness.draw(0, &surface, (400, 300));
 
     let after = harness.geometry(&window);
-    assert_eq!(after.size.w, before.size.w + 50);
-    assert_eq!(after.loc.x, before.loc.x - 50);
+    assert_eq!(after.size.w, before.size.w + 20);
+    assert_eq!(after.loc.x, before.loc.x - 20);
     assert_eq!(after.loc.x + after.size.w, before.loc.x + before.size.w);
 }
 

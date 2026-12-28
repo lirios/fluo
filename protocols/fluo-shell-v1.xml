@@ -17,8 +17,9 @@ SPDX-License-Identifier: CC0-1.0
     can bind it. It lets the compositor ask the shell for the user interface
     that only the shell has, such as the power choices that the power button
     shows. It also tells the shell about the keyboard shortcuts that are
-    the shell's to act on, and about the changes that it made by itself and
-    that the shell shows, such as the brightness.
+    the shell's to act on, about the changes that it made by itself and that
+    the shell shows, such as the brightness, and about the output to show it
+    on.
 
     Every question has a serial that the shell answers. The compositor does
     not wait for ever for the shell to answer: a shell that does not, because
@@ -84,6 +85,20 @@ SPDX-License-Identifier: CC0-1.0
       </description>
       <arg name="percent" type="uint" summary="the new brightness, from 0 to
         100 percent of the maximum"/>
+    </event>
+
+    <event name="active_output">
+      <description summary="the output the user is at">
+        The user interacted with another output than before: moved the pointer
+        there, touched it, or chose a window on it with the keyboard or the
+        task bar. The shell shows there what it only shows once, such as the
+        power choices. What it shows already stays where it is.
+
+        It is also sent when the shell binds the link, if there is an output.
+        An event that follows is meant for the latest one.
+      </description>
+      <arg name="name" type="string" summary="the name of the output, as in
+        wl_output.name"/>
     </event>
 
     <request name="power_menu_shown">

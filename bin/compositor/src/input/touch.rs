@@ -4,26 +4,18 @@
 //! Touch events. Tapping a decoration button works like clicking it.
 
 use smithay::{
-    backend::input::{AbsolutePositionEvent, Event, InputBackend, TouchEvent},
+    backend::input::{Event, InputBackend, TouchEvent},
     input::touch::{DownEvent, MotionEvent, OrientationEvent, UpEvent},
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::SERIAL_COUNTER,
 };
 
-use super::Target;
+use super::{Positions, Target};
 use crate::{
     state::Aurora,
     window::frame::{Button, Part},
 };
 
 impl Aurora {
-    fn touch_location<B: InputBackend>(
-        &self,
-        event: &impl AbsolutePositionEvent<B>,
-    ) -> Option<Point<f64, Logical>> {
-        let geometry = self.output_geometry()?;
-        Some(event.position_transformed(geometry.size) + geometry.loc.to_f64())
-    }
-
     /// Take every finger away from the surface it went down on.
     pub(crate) fn cancel_touches(&mut self) {
         let touch = self.seat.get_touch().unwrap();
@@ -40,10 +32,15 @@ impl Aurora {
         touch.cancel(self);
     }
 
-    pub(super) fn touch_down<B: InputBackend>(&mut self, event: B::TouchDownEvent) {
-        let Some(location) = self.touch_location::<B>(&event) else {
+    pub(super) fn touch_down<B: InputBackend>(
+        &mut self,
+        event: B::TouchDownEvent,
+        positions: Option<Positions<'_>>,
+    ) {
+        let Some(location) = self.absolute_location::<B>(&event, positions) else {
             return;
         };
+        self.set_active_output(self.output_at(location));
         let target = self.target_at(location);
         self.focus_target(target.as_ref());
         if let Some(Target::Decoration(window, Part::Button(button))) = &target {
@@ -67,8 +64,12 @@ impl Aurora {
         );
     }
 
-    pub(super) fn touch_motion<B: InputBackend>(&mut self, event: B::TouchMotionEvent) {
-        let Some(location) = self.touch_location::<B>(&event) else {
+    pub(super) fn touch_motion<B: InputBackend>(
+        &mut self,
+        event: B::TouchMotionEvent,
+        positions: Option<Positions<'_>>,
+    ) {
+        let Some(location) = self.absolute_location::<B>(&event, positions) else {
             return;
         };
         let focus = self.target_at(location).and_then(|target| target.surface());

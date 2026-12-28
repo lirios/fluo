@@ -207,13 +207,13 @@ impl Aurora {
             Action::ToggleMaximized => self.toggle_maximized(&window),
             Action::ToggleFullscreen => {
                 let fullscreen = !window.is_fullscreen();
-                self.set_fullscreen(&window, fullscreen);
+                self.set_fullscreen(&window, fullscreen, None);
             }
             Action::Maximize => self.set_layout(&window, Layout::Maximized),
             Action::Minimize => self.minimize_window(&window),
             Action::Unmaximize => {
                 if window.is_fullscreen() {
-                    self.set_fullscreen(&window, false);
+                    self.set_fullscreen(&window, false, None);
                 } else if window.state().layout != Layout::Floating {
                     self.set_layout(&window, Layout::Floating);
                 } else {
@@ -261,6 +261,7 @@ impl Aurora {
         }
         let window = switcher.windows[switcher.selected].clone();
         switcher.previewed = self.show_window(&window);
+        self.set_active_output_of(&window);
         self.switcher = Some(switcher);
     }
 

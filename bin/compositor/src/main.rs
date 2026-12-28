@@ -4,11 +4,13 @@
 mod backend;
 mod backlight;
 mod cursor;
+mod edid;
 mod handlers;
 mod idle;
 mod input;
 mod keybindings;
 mod logind;
+mod outputs;
 mod peripherals;
 mod power;
 mod ready;

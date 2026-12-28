@@ -13,7 +13,7 @@ use smithay::{
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
-            backend::ClientId,
+            backend::ClientId, protocol::wl_output::WlOutput,
         },
     },
     utils::Rectangle,
@@ -195,6 +195,40 @@ impl Aurora {
         }
     }
 
+    /// Tells task bars which windows moved to other outputs, or resized onto
+    /// them.
+    pub(crate) fn wlr_toplevel_sync_outputs(&mut self) {
+        let moved: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|window| {
+                let id = window.id();
+                let entries = &self.wlr_foreign_toplevel.entries;
+                let entry = entries.iter().find(|entry| entry.window == id);
+                entry.is_some_and(|entry| entry.outputs != self.space.outputs_for_element(window))
+            })
+            .cloned()
+            .collect();
+        for window in moved {
+            self.wlr_toplevel_sync(&window);
+        }
+    }
+
+    /// Tells a client that learned about an output late which windows are on it.
+    pub(super) fn wlr_toplevel_output_bound(&self, output: &Output, wl_output: &WlOutput) {
+        for entry in &self.wlr_foreign_toplevel.entries {
+            if !entry.outputs.contains(output) {
+                continue;
+            }
+            for handle in &entry.handles {
+                if handle.id().same_client_as(&wl_output.id()) {
+                    handle.output_enter(wl_output);
+                    handle.done();
+                }
+            }
+        }
+    }
+
     /// Sync every window, used when the keyboard focus moves.
     pub(crate) fn wlr_toplevel_sync_all(&mut self) {
         for window in self.windows.clone() {
@@ -276,7 +310,10 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Aurora {
             return;
         };
         match request {
-            Request::Activate { .. } => state.activate_window(&window),
+            Request::Activate { .. } => {
+                state.activate_window(&window);
+                state.set_active_output_of(&window);
+            }
             Request::Close => state.close_window(&window),
             Request::SetMaximized => state.set_layout(&window, Layout::Maximized),
             Request::UnsetMaximized => {
@@ -288,6 +325,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Aurora {
             Request::UnsetMinimized => {
                 if window.state().minimized {
                     state.activate_window(&window);
+                    state.set_active_output_of(&window);
                 }
             }
             Request::SetRectangle {
@@ -304,15 +342,24 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Aurora {
                     );
                     return;
                 }
-                // An empty rectangle removes the previous one
-                let icon = (width > 0 && height > 0).then(|| Icon {
-                    surface,
-                    rect: Rectangle::new((x, y).into(), (width, height).into()),
+                window.update_state(|state| {
+                    state
+                        .icons
+                        .retain(|icon| icon.surface.is_alive() && icon.surface != surface);
+                    // An empty rectangle only removes the previous one
+                    if width > 0 && height > 0 {
+                        state.icons.push(Icon {
+                            surface,
+                            rect: Rectangle::new((x, y).into(), (width, height).into()),
+                        });
+                    }
                 });
-                window.update_state(|state| state.icon = icon);
             }
-            Request::SetFullscreen { .. } => state.set_fullscreen(&window, true),
-            Request::UnsetFullscreen => state.set_fullscreen(&window, false),
+            Request::SetFullscreen { output } => {
+                let output = output.as_ref().and_then(Output::from_resource);
+                state.set_fullscreen(&window, true, output);
+            }
+            Request::UnsetFullscreen => state.set_fullscreen(&window, false, None),
             _ => {}
         }
     }

@@ -83,6 +83,17 @@ impl Aurora {
         }
     }
 
+    /// Tells the shell which output the user is at, where it shows what is only
+    /// shown once.
+    pub(crate) fn send_active_output(&mut self) {
+        let Some(output) = self.active_output() else {
+            return;
+        };
+        if let Some(link) = self.shell_link.current() {
+            link.active_output(output.name());
+        }
+    }
+
     /// Whether the shell has not yet said that it showed the power menu of
     /// this serial
     pub(crate) fn power_menu_pending(&self, serial: u32) -> bool {
@@ -100,6 +111,7 @@ impl GlobalDispatch<FluoShellV1, ()> for Aurora {
         data_init: &mut DataInit<'_, Self>,
     ) {
         state.shell_link.links.push(data_init.init(resource, ()));
+        state.send_active_output();
     }
 
     fn can_view(client: Client, _data: &()) -> bool {

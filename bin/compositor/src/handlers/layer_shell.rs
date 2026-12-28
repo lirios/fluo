@@ -19,7 +19,7 @@ use smithay::{
     },
 };
 
-use crate::state::Aurora;
+use crate::{outputs::send_scale, state::Aurora};
 
 impl Aurora {
     pub(super) fn commit_layer_surface(&mut self, surface: &WlSurface) {
@@ -48,6 +48,7 @@ impl Aurora {
             if !configured
                 && let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
             {
+                send_scale(surface, output.current_scale().integer_scale());
                 layer.layer_surface().send_configure();
             }
             let resized = map.non_exclusive_zone() != before;
@@ -110,7 +111,8 @@ impl WlrLayerShellHandler for Aurora {
         let Some(output) = output
             .as_ref()
             .and_then(Output::from_resource)
-            .or_else(|| self.space.outputs().next().cloned())
+            .filter(|output| self.output_geometry(output).is_some())
+            .or_else(|| self.active_output())
         else {
             return;
         };

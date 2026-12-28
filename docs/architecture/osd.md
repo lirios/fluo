@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC0-1.0
 # On-screen display
 
 The on-screen display (OSD), or system overlay, shows what a key just changed:
-a card in the middle of the screen with a large Material Symbol over a progress
+a card in the middle of [the screen the user is at](outputs.md#the-active-output) with a large Material Symbol over a progress
 bar or a line of text. It takes the place of `OsdWindow` of Liri Shell, in
 Material 3.
 
@@ -48,6 +48,6 @@ This is also a way to work on how it looks without pressing keys.
 
 ## Current limits
 
-- **One screen.** It goes on the first one.
+- **One screen.** It stays on the one where it appeared until it is gone.
 - **Not on the lock screen**, where the brightness keys still work.
 - **Nothing for the microphone or the media keys.**

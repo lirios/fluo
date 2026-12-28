@@ -43,6 +43,8 @@ const TITLE_SIZE: i32 = 14;
 pub(crate) struct Appearance {
     /// Width of the whole frame, borders included.
     pub(crate) width: i32,
+    /// How many pixels to paint for each logical one.
+    pub(crate) scale: i32,
     pub(crate) title: String,
     pub(crate) active: bool,
     /// Maximized and tiled windows touch the screen edges and have square corners.
@@ -104,7 +106,7 @@ fn titlebar(appearance: &Appearance) -> Result<MemoryRenderBuffer, Box<dyn std::
         &data,
         Fourcc::Argb8888,
         size,
-        1,
+        appearance.scale.max(1),
         Transform::Normal,
         None,
     ))
@@ -181,8 +183,11 @@ fn title(context: &cairo::Context, appearance: &Appearance) -> Result<(), cairo:
 fn paint(appearance: &Appearance) -> Result<cairo::ImageSurface, cairo::Error> {
     let width = appearance.width.max(1);
     let height = BORDER + TITLEBAR_HEIGHT;
-    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)?;
+    let scale = appearance.scale.max(1);
+    let surface =
+        cairo::ImageSurface::create(cairo::Format::ARgb32, width * scale, height * scale)?;
     let context = cairo::Context::new(&surface)?;
+    context.scale(f64::from(scale), f64::from(scale));
     let (w, h) = (width as f64, height as f64);
     let radius = if appearance.rounded {
         CORNER_RADIUS

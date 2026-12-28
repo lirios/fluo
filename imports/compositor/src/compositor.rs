@@ -27,6 +27,9 @@ pub mod qobject {
         #[qml_element]
         #[qml_singleton]
         #[qproperty(bool, available, READ, NOTIFY, FINAL)]
+        /// The name of the output the user is at, where to show what is only
+        /// shown once. Empty until the compositor says.
+        #[qproperty(QString, active_output, cxx_name = "activeOutput", READ, NOTIFY, FINAL)]
         type Compositor = super::CompositorRust;
 
         /// The power button was pressed, and it is set to ask: show the power
@@ -55,6 +58,7 @@ pub mod qobject {
 #[derive(Default)]
 pub struct CompositorRust {
     available: bool,
+    active_output: QString,
     link: Option<Arc<Link>>,
 }
 
@@ -87,6 +91,10 @@ impl cxx_qt::Initialize for qobject::Compositor {
                     Event::Brightness { percent } => compositor
                         .as_mut()
                         .brightness_key_pressed(f64::from(percent) / 100.0),
+                    Event::ActiveOutput { name } => {
+                        compositor.as_mut().rust_mut().active_output = QString::from(&name);
+                        compositor.as_mut().active_output_changed();
+                    }
                 })
                 .is_ok()
         });

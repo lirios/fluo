@@ -32,11 +32,13 @@ use smithay::{
 
 use crate::{
     handlers::{
-        SessionLock, ShellLink, WlrForeignToplevelState, create_idle_notifier, lock_manager,
+        OutputManagement, SessionLock, ShellLink, WlrForeignToplevelState, create_idle_notifier,
+        lock_manager,
     },
     idle::Idle,
     input::{BackendRequest, PointerState, Switcher},
     keybindings::Bindings,
+    outputs::Screens,
     peripherals::Keymap,
     window::Window,
 };
@@ -64,6 +66,10 @@ pub(crate) struct Aurora {
     pub(crate) seats: SeatState<Self>,
     pub(crate) seat: Seat<Self>,
     pub(crate) space: Space<Window>,
+    /// What is plugged in, of which `space` has the outputs that are on.
+    pub(crate) screens: Screens,
+    /// The clients that set the screens up.
+    pub(crate) output_management: OutputManagement,
     pub(crate) popups: PopupManager,
     /// A grab requested by a popup that does not have its parent yet.
     pub(crate) pending_popup_grab: Option<(PopupSurface, Seat<Self>, Serial)>,
@@ -107,7 +113,7 @@ impl Aurora {
 
         Ok(Self {
             display: display.clone(),
-            compositor: CompositorState::new::<Self>(display),
+            compositor: CompositorState::new_v6::<Self>(display),
             xdg_shell: XdgShellState::new::<Self>(display),
             layer_shell: WlrLayerShellState::new::<Self>(display),
             foreign_toplevel_list: ForeignToplevelListState::new::<Self>(display),
@@ -123,6 +129,8 @@ impl Aurora {
             seats,
             seat,
             space: Space::default(),
+            screens: Screens::default(),
+            output_management: OutputManagement::new(display),
             popups: PopupManager::default(),
             pending_popup_grab: None,
             windows: Vec::new(),

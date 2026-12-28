@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The backend of a console: Fluo drives one screen with KMS, renders with
+//! The backend of a console: Fluo drives the screens of a GPU with KMS, renders with
 //! GLES on GBM, and reads input with libinput, from devices that logind opens
 //! for its login session. See docs/architecture/tty-backend.md.
 
@@ -44,8 +44,7 @@ use smithay::{
         session::Session,
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
-    desktop::layer_map_for_output,
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output},
     reexports::{
         calloop::{
             EventLoop, Interest, LoopHandle, Mode as PollMode, PostAction, RegistrationToken,
@@ -53,25 +52,27 @@ use smithay::{
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
-        drm::control::{self, connector, crtc},
+        drm::control::{self, crtc},
         input::{Libinput, event::switch::Switch},
-        wayland_server::{Display, DisplayHandle, backend::GlobalId},
+        wayland_server::Display,
     },
-    utils::{DeviceFd, Transform},
+    utils::{DeviceFd, Scale},
 };
 
 use self::{
-    outputs::{ConnectorInfo, choose_connector, choose_mode, docked, scan},
+    outputs::{ConnectorInfo, assign_crtcs, choose_connectors, choose_mode, docked, scan},
     pointers::Devices,
     session::LogindSession,
 };
 use crate::{
     backlight::{self, Backlight},
     cursor::Cursors,
+    handlers::ScreenBackend,
     idle::{Stage, Watched},
-    input::{BackendRequest, PowerKey},
+    input::{BackendRequest, Positions, PowerKey},
     keybindings,
     logind::{self, Outcome, Request},
+    outputs::{Screen, ScreenState},
     peripherals::{self, PointerSettings},
     power::{self, Act, Policy, PowerPress, SUSPEND_RETRY, Settings},
     ready::Ready,
@@ -84,14 +85,11 @@ use crate::{
 /// The formats of the buffers the screen shows, in order of preference.
 const SCANOUT_FORMATS: [Fourcc; 2] = [Fourcc::Xrgb8888, Fourcc::Argb8888];
 
-/// How long a screen that went away is still announced, so that clients
-/// racing with it do not get a protocol error.
-const GLOBAL_REMOVAL_DELAY: Duration = Duration::from_secs(10);
-
 type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 type Outputs = DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>;
 type Scanout = DrmOutput<Allocator, Exporter, (), DrmDeviceFd>;
+type Elements = DrmOutputRenderElements<GlesRenderer, OutputElement>;
 
 /// Where the frame of a screen is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,13 +120,11 @@ struct HeldPowerKey {
     short: Option<Act>,
 }
 
-/// The screen Fluo drives.
+/// A screen Fluo drives.
 struct Driven {
-    connector: connector::Handle,
     crtc: crtc::Handle,
     mode: control::Mode,
     output: Output,
-    global: GlobalId,
     scanout: Scanout,
     frame: Frame,
     /// Tells clients to draw again after a frame that showed nothing new.
@@ -143,18 +139,23 @@ pub(crate) struct Tty {
     node: DrmNode,
     outputs: Outputs,
     renderer: GlesRenderer,
-    driven: Option<Driven>,
+    /// The screens that are plugged in, the most important first
+    plugged: Vec<ConnectorInfo>,
+    /// The ones that are on, in the same order
+    driven: Vec<Driven>,
+    /// The ones that could not be turned on, by name
+    failed: Vec<String>,
     /// Set while another session has the GPU.
     paused: bool,
     cursors: Cursors,
-    /// The backlight of the screen, which is restored when this goes
+    /// The backlight of the main screen, which is restored when this goes
     backlight: Backlight,
     /// Asks logind for what it takes its hands for
     logind: Option<logind::Caller>,
     /// None when the settings cannot be read
     power: Option<Power>,
     role: Role,
-    /// The screen is off, because the user is away
+    /// The screens are off, because the user is away
     blanked: bool,
     power_key: Option<HeldPowerKey>,
     /// Whether the lid is closed, as the last event told
@@ -164,7 +165,6 @@ pub(crate) struct Tty {
     /// Set while libinput adds a lid switch, which reports a closed lid
     /// without anyone closing it
     lid_added: bool,
-    display: DisplayHandle,
     handle: LoopHandle<'static, Runtime<Tty>>,
     start: Instant,
 }
@@ -327,7 +327,9 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         node,
         outputs,
         renderer,
-        driven: None,
+        plugged: Vec::new(),
+        driven: Vec::new(),
+        failed: Vec::new(),
         cursors: Cursors::from_env(),
         backlight: Backlight::new(SYSFS_BACKLIGHT, brightness),
         logind: caller,
@@ -338,19 +340,11 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         lid_closed: false,
         docked: false,
         lid_added: false,
-        display: display_handle.clone(),
         handle: handle.clone(),
         start: Instant::now(),
     };
     tty.update_outputs(&mut aurora);
     tty.apply_idle_stages(&mut aurora);
-    // Start in the middle of the screen
-    if let Some(geometry) = aurora.output_geometry() {
-        aurora.move_pointer(
-            (geometry.loc + geometry.size.downscale(2).to_point()).to_f64(),
-            0,
-        );
-    }
 
     let socket_name = runtime::register_wayland(&event_loop, &display)?;
     keybindings::watch(&handle, &mut aurora);
@@ -476,11 +470,50 @@ fn fulfil(runtime: &mut Runtime<Tty>) {
         runtime.backend.fulfil(&mut runtime.aurora, request);
         runtime.redraw = true;
     }
+    runtime.aurora.fulfil_screen_requests(&mut runtime.backend);
+}
+
+impl ScreenBackend for Tty {
+    fn test_screens(&self, _: &Aurora, states: &[ScreenState]) -> Result<(), String> {
+        if self.paused {
+            return Err("another session has the screens".into());
+        }
+        for (connector, crtc) in self.crtcs(states) {
+            let name = &connector.name;
+            let mode = states
+                .iter()
+                .find(|state| state.name == *name)
+                .and_then(|state| state.mode);
+            if mode.and_then(|mode| connector.find_mode(mode)).is_none() {
+                return Err(format!("{name} lacks the mode"));
+            }
+            if crtc.is_none() {
+                return Err(format!("the GPU cannot drive {name} too"));
+            }
+        }
+        Ok(())
+    }
+
+    fn follow_screens(&mut self, aurora: &mut Aurora) -> Result<(), String> {
+        // Setting them up turns them on, which is the user being there
+        aurora.idle_activity(Instant::now());
+        self.set_blanked(aurora, false);
+        // The user chose which ones are on
+        self.failed.clear();
+        let failed = self.drive_screens(aurora);
+        for (name, _) in &failed {
+            self.give_up_on(aurora, name);
+        }
+        self.finish_layout(aurora);
+        let Some((name, error)) = failed.first() else {
+            return Ok(());
+        };
+        Err(format!("{name}: {error}"))
+    }
 }
 
 impl Tty {
-    /// Looks at the screens again, and drives another one if the one driven
-    /// went away or a better one came.
+    /// Looks at the screens again, and drives the ones that are plugged in.
     fn update_outputs(&mut self, aurora: &mut Aurora) {
         let connectors = match scan(self.outputs.device()) {
             Ok(connectors) => connectors,
@@ -489,73 +522,222 @@ impl Tty {
                 return;
             }
         };
-        let chosen = choose_connector(&connectors, self.lid_closed).map(|index| &connectors[index]);
-        // Unplugging the other screen behind a closed lid leaves only the
+        // Unplugging the other screens behind a closed lid leaves only the
         // panel, and nobody to look at it
         let undocked = std::mem::replace(&mut self.docked, docked(&connectors, self.lid_closed))
             && !self.docked;
         if undocked {
             self.lid_closed_request(false, false);
         }
-        self.backlight
-            .choose(chosen.map(|connector| connector.name.as_str()));
-        let current = self.driven.as_ref().map(|driven| driven.connector);
-        if current == chosen.map(|connector| connector.handle) {
-            return;
+        let plugged: Vec<_> = choose_connectors(&connectors, self.lid_closed)
+            .into_iter()
+            .cloned()
+            .collect();
+        if plugged.is_empty() {
+            println!("No screen is plugged in");
         }
-        if let Some(driven) = self.driven.take() {
-            self.stop_driving(aurora, driven);
+        for old in std::mem::take(&mut self.plugged) {
+            if !plugged.iter().any(|new| new.is_same_monitor(&old)) {
+                self.stop_driving(&old.name);
+                aurora.screens.remove(&aurora.display, &old.name);
+            }
         }
-        match chosen {
-            Some(connector) => match self.drive(aurora, connector) {
-                Ok(driven) => self.driven = Some(driven),
-                Err(error) => eprintln!("Could not drive {}: {error}", connector.name),
-            },
-            None => println!("No screen is plugged in"),
+        for (index, connector) in plugged.iter().enumerate() {
+            if aurora.screens.find(&connector.name).is_none()
+                && let Some(screen) = new_screen(connector)
+            {
+                aurora.screens.insert(index, screen);
+            }
         }
-        if let Some(driven) = &self.driven {
-            layer_map_for_output(&driven.output).arrange();
-            aurora.rearrange_windows();
-            aurora.configure_lock_surface();
+        let names: Vec<_> = plugged
+            .iter()
+            .map(|connector| connector.name.as_str())
+            .collect();
+        aurora.screens.sort_by_names(&names);
+        self.plugged = plugged;
+
+        // What was in the way before may be gone
+        for name in std::mem::take(&mut self.failed) {
+            if let Some(screen) = aurora.screens.find_mut(&name) {
+                screen.enabled = true;
+            }
         }
+        aurora.screens.ensure_one_is_on();
+        for (name, error) in self.drive_screens(aurora) {
+            eprintln!("Could not drive {name}: {error}");
+            self.give_up_on(aurora, &name);
+        }
+        self.finish_layout(aurora);
     }
 
+    /// Counts a screen that could not be turned on as off, until something
+    /// changes about the screens.
+    fn give_up_on(&mut self, aurora: &mut Aurora, name: &str) {
+        if let Some(screen) = aurora.screens.find_mut(name) {
+            screen.enabled = false;
+        }
+        self.failed.push(name.to_owned());
+    }
+
+    /// Makes the desktop follow the screens that are driven.
+    fn finish_layout(&mut self, aurora: &mut Aurora) {
+        aurora.layout_screens();
+        let main = self
+            .built_in_screen()
+            .or(self.driven.first())
+            .map(|driven| driven.output.name());
+        self.backlight.choose(main.as_deref());
+    }
+
+    /// The panel of a laptop or tablet, while it is on
+    fn built_in_screen(&self) -> Option<&Driven> {
+        self.driven.iter().find(|driven| {
+            let name = driven.output.name();
+            self.plugged
+                .iter()
+                .any(|connector| connector.built_in() && connector.name == name)
+        })
+    }
+
+    /// The CRTC for each screen that is on, or nothing when there is none left
+    fn crtcs(&self, screens: &[ScreenState]) -> Vec<(ConnectorInfo, Option<crtc::Handle>)> {
+        let on: Vec<_> = self
+            .plugged
+            .iter()
+            .filter(|connector| {
+                screens
+                    .iter()
+                    .any(|screen| screen.enabled && screen.name == connector.name)
+            })
+            .collect();
+        let crtcs: Vec<_> = on
+            .iter()
+            .map(|connector| {
+                let driven = self.driven(&connector.name);
+                (&connector.crtcs[..], driven.map(|driven| driven.crtc))
+            })
+            .collect();
+        let assigned = assign_crtcs(&crtcs);
+        on.into_iter().cloned().zip(assigned).collect()
+    }
+
+    fn driven(&self, name: &str) -> Option<&Driven> {
+        self.driven
+            .iter()
+            .find(|driven| driven.output.name() == name)
+    }
+
+    /// Drives the screens that are on, in the mode of their output, and
+    /// nothing else. Returns the ones that it could not.
+    fn drive_screens(&mut self, aurora: &Aurora) -> Vec<(String, Box<dyn Error>)> {
+        let wanted = self.crtcs(&aurora.screens.states());
+        // First, because the others may need what they use
+        let unwanted: Vec<_> = self
+            .driven
+            .iter()
+            .filter(|driven| {
+                let name = driven.output.name();
+                !wanted
+                    .iter()
+                    .any(|(connector, crtc)| connector.name == name && *crtc == Some(driven.crtc))
+            })
+            .map(|driven| driven.output.name())
+            .collect();
+        for name in unwanted {
+            self.stop_driving(&name);
+        }
+        let mut failed = Vec::new();
+        for (connector, crtc) in wanted {
+            let Some(screen) = aurora.screens.find(&connector.name) else {
+                continue;
+            };
+            let output = screen.output.clone();
+            let result = match crtc {
+                Some(crtc) => self.drive(aurora, &connector, crtc, &output),
+                None => Err("the GPU cannot drive any more screens".into()),
+            };
+            if let Err(error) = result {
+                self.stop_driving(&connector.name);
+                failed.push((connector.name, error));
+            }
+        }
+        // As the user sees them
+        self.driven.sort_by_key(|driven| {
+            let name = driven.output.name();
+            self.plugged
+                .iter()
+                .position(|connector| connector.name == name)
+        });
+        failed
+    }
+
+    /// What the screens show now. The GPU may need to draw it again to make
+    /// room for a change to one of them, which would show black instead.
+    fn shown_elements(&mut self, aurora: &Aurora) -> Elements {
+        let mut elements = Elements::default();
+        for driven in &self.driven {
+            let scale = Scale::from(driven.output.current_scale().fractional_scale());
+            elements.add_output(
+                &driven.crtc,
+                aurora.clear_color().into(),
+                aurora.output_elements(&mut self.renderer, &driven.output, scale),
+            );
+        }
+        elements
+    }
+
+    /// Drives a screen in the mode of its output, if it is not already.
     fn drive(
         &mut self,
-        aurora: &mut Aurora,
+        aurora: &Aurora,
         connector: &ConnectorInfo,
-    ) -> Result<Driven, Box<dyn Error>> {
-        let mode = choose_mode(&connector.modes).ok_or("it has no modes")?;
-        let crtc = *connector.crtcs.first().ok_or("no CRTC can drive it")?;
-        let (width, height) = connector.size_mm;
-        let output = Output::new(
-            connector.name.clone(),
-            PhysicalProperties {
-                size: (width as i32, height as i32).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Unknown".into(),
-                model: "Unknown".into(),
-            },
-        );
-        let shown = Mode::from(mode);
-        output.change_current_state(
-            Some(shown),
-            Some(Transform::Normal),
-            None,
-            Some((0, 0).into()),
-        );
-        output.set_preferred(shown);
-        let scanout = self.outputs.initialize_output::<_, OutputElement>(
-            crtc,
-            mode,
-            &[connector.handle],
-            &output,
-            None,
-            &mut self.renderer,
-            &DrmOutputRenderElements::default(),
-        )?;
-        let global = output.create_global::<Aurora>(&self.display);
-        aurora.space.map_output(&output, (0, 0));
+        crtc: crtc::Handle,
+        output: &Output,
+    ) -> Result<(), Box<dyn Error>> {
+        let shown = output.current_mode().ok_or("it has no modes")?;
+        let mode = connector.find_mode(shown).ok_or("it lacks the mode")?;
+        let current = self
+            .driven
+            .iter()
+            .position(|driven| driven.output == *output);
+        if current.is_some_and(|index| self.driven[index].mode == mode) {
+            return Ok(());
+        }
+        let elements = self.shown_elements(aurora);
+        match current {
+            Some(index) => {
+                let driven = &mut self.driven[index];
+                driven
+                    .scanout
+                    .use_mode(mode, &mut self.renderer, &elements)?;
+                driven.scanout.reset_buffers();
+                driven.mode = mode;
+                // The frame in flight still ends with a vblank, and the next
+                // one sets the mode
+                if driven.frame != Frame::Idle {
+                    driven.frame = Frame::QueuedAndDirty;
+                }
+            }
+            None => {
+                let scanout = self.outputs.initialize_output::<_, OutputElement>(
+                    crtc,
+                    mode,
+                    &[connector.handle],
+                    output,
+                    None,
+                    &mut self.renderer,
+                    &elements,
+                )?;
+                self.driven.push(Driven {
+                    crtc,
+                    mode,
+                    output: output.clone(),
+                    scanout,
+                    frame: Frame::Idle,
+                    frame_callbacks: None,
+                });
+            }
+        }
         println!(
             "Driving {} at {}x{}@{}",
             connector.name,
@@ -563,35 +745,40 @@ impl Tty {
             shown.size.h,
             mode.vrefresh()
         );
-        Ok(Driven {
-            connector: connector.handle,
-            crtc,
-            mode,
-            output,
-            global,
-            scanout,
-            frame: Frame::Idle,
-            frame_callbacks: None,
-        })
+        Ok(())
     }
 
-    fn stop_driving(&mut self, aurora: &mut Aurora, driven: Driven) {
-        println!("Not driving {} anymore", driven.output.name());
-        aurora.space.unmap_output(&driven.output);
+    fn stop_driving(&mut self, name: &str) {
+        let Some(index) = self
+            .driven
+            .iter()
+            .position(|driven| driven.output.name() == name)
+        else {
+            return;
+        };
+        println!("Not driving {name} anymore");
+        let driven = self.driven.remove(index);
         if let Some(token) = driven.frame_callbacks {
             self.handle.remove(token);
         }
-        let display = self.display.clone();
-        display.disable_global::<Aurora>(driven.global.clone());
-        let global = driven.global;
-        let removal = Timer::from_duration(GLOBAL_REMOVAL_DELAY);
-        let result = self.handle.insert_source(removal, move |_, _, _| {
-            display.remove_global::<Aurora>(global.clone());
-            TimeoutAction::Drop
-        });
-        if let Err(error) = result {
-            eprintln!("Could not remove the screen's global later: {error}");
+    }
+
+    /// Forgets the frames in flight, and the clients waiting for them.
+    fn forget_frames(&mut self) {
+        for driven in &mut self.driven {
+            driven.frame = Frame::Idle;
+            if let Some(token) = driven.frame_callbacks.take() {
+                self.handle.remove(token);
+            }
         }
+    }
+
+    /// The output that a touchscreen is part of: the built-in panel, or else
+    /// the first one.
+    fn touch_output(&self) -> Option<Output> {
+        self.built_in_screen()
+            .or(self.driven.first())
+            .map(|driven| driven.output.clone())
     }
 
     fn fulfil(&mut self, aurora: &mut Aurora, request: BackendRequest) {
@@ -688,7 +875,7 @@ impl Tty {
         }
     }
 
-    /// Turns the screen off, or on again
+    /// Turns the screens off, or on again
     fn set_blanked(&mut self, aurora: &mut Aurora, blanked: bool) {
         if self.blanked == blanked {
             return;
@@ -702,20 +889,21 @@ impl Tty {
             self.restart_frames();
             return;
         }
-        if let Some(driven) = &mut self.driven {
+        for driven in &self.driven {
             if let Err(error) = driven
                 .scanout
                 .with_compositor(|compositor| compositor.clear())
             {
-                eprintln!("Could not blank the screen: {error}");
+                eprintln!("Could not blank {}: {error}", driven.output.name());
                 // It still shows the session, so a lock has to draw over it
                 self.blanked = false;
-                return;
             }
-            driven.frame = Frame::Idle;
-            if let Some(token) = driven.frame_callbacks.take() {
-                self.handle.remove(token);
-            }
+        }
+        self.forget_frames();
+        if !self.blanked {
+            // All of them or none
+            self.restart_frames();
+            return;
         }
         // Nothing of the session can be seen
         aurora.confirm_lock();
@@ -845,12 +1033,7 @@ impl Tty {
         self.release_power_key();
         // The key releases go to the other session
         aurora.release_all_keys(self.start.elapsed().as_millis() as u32);
-        if let Some(driven) = &mut self.driven {
-            driven.frame = Frame::Idle;
-            if let Some(token) = driven.frame_callbacks.take() {
-                self.handle.remove(token);
-            }
-        }
+        self.forget_frames();
     }
 
     /// The GPU is ours again. The screens may have changed meanwhile.
@@ -871,13 +1054,13 @@ impl Tty {
         self.perform(Some(Request::IdleHint(false)));
     }
 
-    /// After sleep, the screen may have lost what was set on it.
+    /// After sleep, the screens may have lost what was set on them.
     fn woke_up(&mut self, aurora: &mut Aurora) {
         if self.paused {
             // Resuming does this already
             return;
         }
-        if let Some(driven) = &self.driven {
+        for driven in &self.driven {
             driven.scanout.with_compositor(|compositor| {
                 if let Err(error) = compositor.reset_state() {
                     eprintln!("Could not reset the screen: {error}");
@@ -890,9 +1073,9 @@ impl Tty {
         aurora.idle_activity(Instant::now());
     }
 
-    /// Forget the frame in flight, which no vblank will end.
+    /// Forget the frames in flight, which no vblank will end.
     fn restart_frames(&mut self) {
-        if let Some(driven) = &mut self.driven {
+        for driven in &mut self.driven {
             driven.scanout.reset_buffers();
             driven.frame = Frame::Idle;
         }
@@ -907,23 +1090,40 @@ impl Tty {
             aurora.confirm_lock();
             return Ok(());
         }
-        let Some(driven) = self.driven.as_mut() else {
+        if self.driven.is_empty() {
             // Nothing of the session can be seen
             aurora.confirm_lock();
             return Ok(());
-        };
+        }
+        let time = self.start.elapsed();
+        aurora.refresh_desktop(time);
+        for index in 0..self.driven.len() {
+            // One that fails must not keep the others from drawing
+            if let Err(error) = self.render_screen(aurora, index, time) {
+                let name = self.driven[index].output.name();
+                eprintln!("Could not render on {name}: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws a new frame on a screen, or asks the one in flight to be followed
+    /// by another.
+    fn render_screen(
+        &mut self,
+        aurora: &mut Aurora,
+        index: usize,
+        time: Duration,
+    ) -> Result<(), Box<dyn Error>> {
+        let driven = &mut self.driven[index];
         if driven.frame != Frame::Idle {
             driven.frame = Frame::QueuedAndDirty;
             return Ok(());
         }
-
-        let time = self.start.elapsed();
-        aurora.space.refresh();
-        aurora.popups.cleanup();
-        aurora.refresh_pointer_focus(time.as_millis() as u32);
-        let mut elements =
-            aurora.cursor_elements(&mut self.renderer, &driven.output, &mut self.cursors);
-        elements.extend(aurora.output_elements(&mut self.renderer, &driven.output));
+        let output = &driven.output;
+        let scale = Scale::from(output.current_scale().fractional_scale());
+        let mut elements = aurora.cursor_elements(&mut self.renderer, output, &mut self.cursors);
+        elements.extend(aurora.output_elements(&mut self.renderer, output, scale));
         let result = driven.scanout.render_frame(
             &mut self.renderer,
             &elements,
@@ -935,15 +1135,18 @@ impl Tty {
             if driven.frame_callbacks.is_none() {
                 let refresh =
                     Duration::from_secs_f64(1.0 / f64::from(driven.mode.vrefresh().max(1)));
+                let output = output.clone();
                 driven.frame_callbacks = self
                     .handle
-                    .insert_source(Timer::from_duration(refresh), |_, _, runtime| {
+                    .insert_source(Timer::from_duration(refresh), move |_, _, runtime| {
                         let Runtime {
                             backend: tty,
                             aurora,
                             ..
                         } = runtime;
-                        if let Some(driven) = tty.driven.as_mut() {
+                        if let Some(driven) =
+                            tty.driven.iter_mut().find(|driven| driven.output == output)
+                        {
                             driven.frame_callbacks = None;
                             aurora.send_frames(&driven.output, tty.start.elapsed());
                         }
@@ -957,12 +1160,31 @@ impl Tty {
             driven.frame = Frame::Queued;
             aurora.send_frames(&driven.output, time);
         }
-        aurora.confirm_lock();
+        aurora.confirm_lock_on(&driven.output);
         Ok(())
     }
 }
 
-/// Draws a new frame, or asks the one in flight to be followed by another.
+/// The screen for a monitor that was plugged in, in the mode it prefers.
+fn new_screen(connector: &ConnectorInfo) -> Option<Screen> {
+    let mode = Mode::from(choose_mode(&connector.modes)?);
+    let monitor = connector.monitor();
+    println!(
+        "{} is {} {}",
+        connector.name,
+        monitor.make.as_deref().unwrap_or("an unknown"),
+        monitor.model.as_deref().unwrap_or("screen")
+    );
+    let output = monitor.output(connector.name.clone());
+    for other in &connector.modes {
+        output.add_mode(Mode::from(*other));
+    }
+    output.set_preferred(mode);
+    output.change_current_state(Some(mode), None, None, None);
+    Some(Screen::new(output, monitor.serial))
+}
+
+/// Draws new frames on every screen.
 fn render(runtime: &mut Runtime<Tty>) {
     let Runtime {
         backend: tty,
@@ -975,24 +1197,28 @@ fn render(runtime: &mut Runtime<Tty>) {
 }
 
 fn vblank(runtime: &mut Runtime<Tty>, crtc: crtc::Handle) {
-    let again = {
-        let Runtime {
-            backend: tty,
-            aurora,
-            ..
-        } = runtime;
-        let Some(driven) = tty.driven.as_mut().filter(|driven| driven.crtc == crtc) else {
-            return;
-        };
-        if let Err(error) = driven.scanout.frame_submitted() {
-            eprintln!("Could not finish the frame: {error}");
-        }
-        let dirty = driven.frame == Frame::QueuedAndDirty;
-        driven.frame = Frame::Idle;
-        dirty || aurora.is_animating()
+    let Runtime {
+        backend: tty,
+        aurora,
+        ..
+    } = runtime;
+    let Some(index) = tty.driven.iter().position(|driven| driven.crtc == crtc) else {
+        return;
     };
-    if again {
-        render(runtime);
+    let driven = &mut tty.driven[index];
+    if let Err(error) = driven.scanout.frame_submitted() {
+        eprintln!("Could not finish the frame: {error}");
+    }
+    let dirty = driven.frame == Frame::QueuedAndDirty;
+    driven.frame = Frame::Idle;
+    if tty.paused || tty.blanked || !(dirty || aurora.is_animating()) {
+        return;
+    }
+    aurora.import_dmabufs(&mut tty.renderer);
+    let time = tty.start.elapsed();
+    aurora.refresh_desktop(time);
+    if let Err(error) = tty.render_screen(aurora, index, time) {
+        eprintln!("Could not render: {error}");
     }
 }
 
@@ -1012,7 +1238,10 @@ fn input(runtime: &mut Runtime<Tty>, event: InputEvent<LibinputInputBackend>) {
                 .insert_idle(|runtime| runtime.backend.lid_added = false);
         }
     }
-    runtime.aurora.process_input(event);
+    let touch = runtime.backend.touch_output();
+    runtime
+        .aurora
+        .process_input(event, touch.as_ref().map(Positions::Panel));
     fulfil(runtime);
     runtime.redraw = true;
 }

@@ -44,6 +44,22 @@
       "problemMatcher": []
     },
     {
+      "label": "Fluo: Run compositor with several screens",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "-p", "fluo-compositor", "--", "--screens=docs/examples/screens.yaml"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "QML_IMPORT_PATH": "${workspaceFolder}/target/debug/qml:${env:QML_IMPORT_PATH}",
+          "SETTEI_SCHEMA_DIR": "${workspaceFolder}/target/schemas"
+        }
+      },
+      "dependsOn": ["Fluo: Build", "Fluo: Compile settings schemas"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
       "label": "Fluo: Run session manager",
       "type": "process",
       "command": "cargo",

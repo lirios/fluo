@@ -6,12 +6,19 @@
 mod tty;
 mod winit;
 
-use std::{error::Error, ffi::OsString};
+use std::{
+    error::Error,
+    ffi::{OsStr, OsString},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+};
 
 use crate::{ready::Ready, shell::Role};
 
 /// Names the backend when there is no `--backend`
 const BACKEND_VAR: &str = "FLUO_COMPOSITOR_BACKEND";
+/// Names the file of screens to simulate when there is no `--screens`
+const SCREENS_VAR: &str = "FLUO_COMPOSITOR_SCREENS";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -40,58 +47,91 @@ impl Kind {
 }
 
 /// What the command line and the environment ask for
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Options {
     pub(crate) kind: Kind,
     /// Runs the greeter instead of the shell, for greetd: see
     /// docs/architecture/greeter.md
     pub(crate) greeter: bool,
+    /// The file that describes the screens to simulate, for the winit backend:
+    /// see docs/architecture/outputs.md
+    pub(crate) screens: Option<PathBuf>,
+}
+
+/// The value of an option given as `--name value` or `--name=value`, or
+/// nothing if `arg` is another one.
+fn value_of(
+    name: &str,
+    arg: &OsStr,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<Option<OsString>, String> {
+    let Some(rest) = arg.as_encoded_bytes().strip_prefix(name.as_bytes()) else {
+        return Ok(None);
+    };
+    match rest {
+        [] => args
+            .next()
+            .map(Some)
+            .ok_or_else(|| format!("{name} needs a value")),
+        // A path may not be UTF-8
+        [b'=', value @ ..] => Ok(Some(OsStr::from_bytes(value).to_owned())),
+        _ => Ok(None),
+    }
 }
 
 /// Chooses the backend from the arguments (without the program name), then
 /// from `FLUO_COMPOSITOR_BACKEND`, then from what Fluo runs in: a window in
-/// another desktop when it has a display, else a console. `--greeter` is the
-/// only other argument.
+/// another desktop when it has a display, else a console. `--screens` and
+/// `--greeter` are the only other arguments.
 pub(crate) fn parse(
     args: impl IntoIterator<Item = OsString>,
     var: impl Fn(&str) -> Option<OsString>,
 ) -> Result<Options, String> {
     let mut chosen = None;
     let mut greeter = false;
+    let mut screens = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        let arg = arg
-            .into_string()
-            .map_err(|arg| format!("invalid argument {}", arg.to_string_lossy()))?;
         if arg == "--greeter" {
             greeter = true;
-            continue;
+        } else if let Some(name) = value_of("--backend", &arg, &mut args)? {
+            chosen = Some(Kind::parse(&name.to_string_lossy())?);
+        } else if let Some(path) = value_of("--screens", &arg, &mut args)? {
+            if path.is_empty() {
+                return Err("--screens needs a value".into());
+            }
+            screens = Some(PathBuf::from(path));
+        } else {
+            return Err(format!("unknown argument {}", arg.to_string_lossy()));
         }
-        let name = match arg.strip_prefix("--backend") {
-            Some("") => args
-                .next()
-                .ok_or("--backend needs a value")?
-                .to_string_lossy()
-                .into_owned(),
-            Some(value) if value.starts_with('=') => value[1..].to_owned(),
-            _ => return Err(format!("unknown argument {arg}")),
-        };
-        chosen = Some(Kind::parse(&name)?);
     }
+    let var = |name| var(name).filter(|value| !value.is_empty());
     let kind = match chosen {
         Some(kind) => kind,
-        None => match var(BACKEND_VAR).filter(|name| !name.is_empty()) {
+        None => match var(BACKEND_VAR) {
             Some(name) => Kind::parse(&name.to_string_lossy())
                 .map_err(|error| format!("{BACKEND_VAR}: {error}"))?,
             None => {
                 let nested = ["WAYLAND_DISPLAY", "DISPLAY"]
                     .into_iter()
-                    .any(|name| var(name).is_some_and(|value| !value.is_empty()));
+                    .any(|name| var(name).is_some());
                 if nested { Kind::Winit } else { Kind::Tty }
             }
         },
     };
-    Ok(Options { kind, greeter })
+    let screens = match kind {
+        Kind::Winit => screens.or_else(|| var(SCREENS_VAR).map(PathBuf::from)),
+        Kind::Tty if screens.is_some() => {
+            return Err("--screens only works with the winit backend".into());
+        }
+        // The variable may be there for nested sessions
+        Kind::Tty => None,
+    };
+    Ok(Options {
+        kind,
+        greeter,
+        screens,
+    })
 }
 
 pub(crate) fn run(options: Options, ready: Ready) -> Result<(), Box<dyn Error>> {
@@ -101,7 +141,7 @@ pub(crate) fn run(options: Options, ready: Ready) -> Result<(), Box<dyn Error>> 
         Role::Session
     };
     match options.kind {
-        Kind::Winit => winit::run(ready, role),
+        Kind::Winit => winit::run(ready, role, options.screens),
         Kind::Tty => tty::run(ready, role),
     }
 }
@@ -181,6 +221,26 @@ mod tests {
         // The environment does not ask for it: a session must never become one
         let vars = [("FLUO_GREETER", "1")];
         assert!(!parse(args(&[]), env(&vars)).unwrap().greeter);
+    }
+
+    #[test]
+    fn screens_are_simulated_only_in_windows() {
+        let screens = |given: &[&str], vars: &[(&str, &str)]| {
+            parse(args(given), env(vars)).map(|options| options.screens)
+        };
+        let file = |name: &str| Ok(Some(PathBuf::from(name)));
+        let nested = ("DISPLAY", ":0");
+        let var = (SCREENS_VAR, "var.yaml");
+        assert_eq!(screens(&[], &[nested]), Ok(None));
+        assert_eq!(screens(&["--screens=a.yaml"], &[nested]), file("a.yaml"));
+        assert_eq!(screens(&["--screens", "a.yaml"], &[nested]), file("a.yaml"));
+        assert_eq!(screens(&[], &[nested, var]), file("var.yaml"));
+        assert_eq!(screens(&["--screens=a"], &[nested, var]), file("a"));
+        // On a console the argument is a mistake, and the variable is not
+        assert!(screens(&["--screens=a.yaml"], &[]).is_err());
+        assert_eq!(screens(&[], &[var]), Ok(None));
+        assert!(screens(&["--screens"], &[nested]).is_err());
+        assert!(screens(&["--screens="], &[nested]).is_err());
     }
 
     #[test]

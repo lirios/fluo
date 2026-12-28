@@ -9,7 +9,8 @@ SPDX-License-Identifier: CC0-1.0
 between the compositor and the shell. The compositor uses it to ask the shell
 for the user interface that only the shell has. It shows the power choices
 when the power button is interactive, it acts on the keyboard shortcuts that
-are its own, and it shows what the compositor changed by itself.
+are its own, it shows what the compositor changed by itself, and it learns
+which screen to do all that on.
 
 It is private to Fluo: the compositor and the shell are always installed
 together, so it has no version history to keep.
@@ -49,6 +50,7 @@ again, the compositor asks the latest.
 | `power_menu_shown(serial)` | shell | They are shown |
 | `shortcut(name, state, time)` | compositor | The keys of a shortcut of the shell were pressed or released |
 | `brightness(percent)` | compositor | A brightness key set the screen to this. Not sent while the session is locked |
+| `active_output(name)` | compositor | The user is at this output. Sent when the shell binds the link, and when it changes |
 | `destroy` | shell | The compositor goes back to what it does without a shell |
 
 Every question has a serial that the shell answers, and the compositor does not
@@ -69,6 +71,18 @@ The brightness keys are the compositor's, so that they work without a shell.
 `brightness` only tells the shell what to show on the
 [on-screen display](osd.md). It carries the value that was asked for, because
 logind does not answer and sysfs may not show it yet.
+
+## The active output
+
+`active_output` names the output [the user is at](outputs.md#the-active-output),
+where the shell shows what it only shows once. It comes before the shortcut or
+the question that it is for, on the same connection. It has the name because
+this connection has no `wl_output` of its own.
+
+In the shell, `ActiveScreen` in `shell/Components/` is the screen with that
+name, or the first one without the compositor. The main menu, the on-screen
+display, notifications and dialogs open there. What is open already stays where
+it is, and a confirmation opens where the action was chosen.
 
 ## The power button
 
@@ -93,6 +107,7 @@ confirmation before restarting, shutting down and logging out.
   stalls the compositor, and calls back from that thread.
 - **`imports/compositor`** is the QML module `Fluo.Compositor`, with the
   singleton `Compositor`: `available` says whether the link is there, and
+  `activeOutput` is the name of the active output, and
   `shortcut(name, pressed, time)`, `brightnessKeyPressed(value)` and
   `powerMenuRequested()` are emitted on Qt's thread. It answers
   `power_menu_shown` only after the signal was emitted, so that an answer also
@@ -103,7 +118,7 @@ confirmation before restarting, shutting down and logging out.
 - **`shell/Modules/Shortcuts/Shortcuts.qml`** acts on the shortcuts. The
   compositor does not repeat a key that is held down, so it repeats the volume
   keys itself, from the press to the release. `main-menu` is handled by the
-  launcher in `shell/Modules/Shelf/ShelfLauncher.qml`, on the first screen.
+  launcher in `shell/Modules/Shelf/ShelfLauncher.qml`, on the active screen.
 
 ## Tests
 
@@ -113,7 +128,7 @@ confirmation before restarting, shutting down and logging out.
   `fluo-shell-client`. `tests/shortcuts.rs` there has the shortcuts, from the
   key to the event.
   The brightness event is in the former, and what the backlight asked for in
-  `bin/compositor/src/backlight.rs`.
+  `bin/compositor/src/backlight.rs`. `tests/outputs.rs` has the active output.
 - `fluo-shell-client` against a compositor of its own: asking, answering,
   shortcuts, no
   link offered, the thread ending, and which descriptors it takes.
@@ -133,4 +148,5 @@ session bus. See [dialogs from the shell](portal.md#dialogs-from-the-shell).
 - **Only one question**, the power menu.
 - **Not on the lock screen.** The power button suspends there, as the shell
   does not draw the power menu over it.
-- **One output.** The dialog goes on the first screen.
+- **One output.** The dialog goes on the active screen, and the others are
+  dimmed.

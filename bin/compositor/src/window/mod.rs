@@ -30,10 +30,13 @@ use smithay::{
         gles::GlesRenderer,
     },
     desktop::{WindowSurfaceType, space::SpaceElement},
-    output::Output,
+    output::{Output, WeakOutput},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{IsAlive, Logical, Point, Rectangle, Scale, Size},
-    wayland::{foreign_toplevel_list::ForeignToplevelHandle, shell::xdg::ToplevelSurface},
+    wayland::{
+        compositor::SurfaceData, foreign_toplevel_list::ForeignToplevelHandle,
+        shell::xdg::ToplevelSurface,
+    },
 };
 
 use animation::Animation;
@@ -89,7 +92,11 @@ pub(crate) struct WindowState {
     pub(crate) resize: Option<ResizeAnchor>,
     /// Where a minimized window was.
     pub(crate) hidden_at: Point<i32, Logical>,
-    pub(crate) icon: Option<Icon>,
+    /// The output to open on, for a window that is not mapped yet.
+    pub(crate) wanted_output: Option<WeakOutput>,
+    /// Where task bars show it, one for each of their surfaces: there may be a
+    /// task bar on every output.
+    pub(crate) icons: Vec<Icon>,
     pub(crate) animation: Option<Animation>,
     pub(crate) hovered: Option<Button>,
     pub(crate) pressed: Option<Button>,
@@ -193,7 +200,7 @@ impl Window {
     }
 
     /// Bring the cached decoration buffers up to date before rendering.
-    pub(crate) fn update_decoration(&self) {
+    pub(crate) fn update_decoration(&self, scale: i32) {
         if !self.is_decorated() {
             self.update_state(|state| state.decoration = None);
             return;
@@ -205,6 +212,7 @@ impl Window {
         self.update_state(|state| {
             let appearance = Appearance {
                 width: frame.size.w,
+                scale,
                 title,
                 active,
                 rounded: !fullscreen && state.layout == Layout::Floating,
@@ -274,6 +282,11 @@ impl Window {
             );
         }
         elements
+    }
+
+    /// Goes over the client's surfaces, with its popups.
+    pub(crate) fn with_surfaces(&self, processor: impl FnMut(&WlSurface, &SurfaceData)) {
+        self.0.window.with_surfaces(processor);
     }
 
     pub(crate) fn send_frame(&self, output: &Output, time: std::time::Duration) {

@@ -22,4 +22,5 @@ fn main() {
         "    readonly property var compositor: Compositor\n",
     );
     assert_eq!(qml.eval("compositor.available"), "false");
+    assert_eq!(qml.eval("compositor.activeOutput"), "");
 }

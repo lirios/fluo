@@ -6,8 +6,9 @@ SPDX-License-Identifier: CC0-1.0
 # The compositor
 
 `fluo-compositor` (`bin/compositor/`) runs in two backends, described in
-[the tty backend](tty-backend.md). This document describes what does not
-depend on the backend: how windows are decorated, how the shell runs, how the
+[the tty backend](tty-backend.md). [Screens](outputs.md) describes how it deals
+with several of them, and how to simulate them in windows. This document
+describes what else does not depend on the backend: how windows are decorated, how the shell runs, how the
 keyboard, mice and touchpads behave, what the power keys and the lid switch
 do, what happens to a user who stays away, and the settings that say so. The
 keyboard shortcuts are in [keybindings](keybindings.md). The tty backend document

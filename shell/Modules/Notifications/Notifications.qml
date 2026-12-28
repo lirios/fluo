@@ -13,6 +13,14 @@ import qs.Components
 
 Scope {
     PanelWindow {
+        id: window
+
+        // Where the user is when the first one appears. The next ones join it.
+        property ShellScreen chosenScreen: null
+        property bool empty: true
+
+        screen: ActiveScreen.present(chosenScreen)
+
         anchors {
             top: true
             bottom: true
@@ -41,6 +49,17 @@ Scope {
         }
 
         OutsidePressWatcher {}
+
+        Connections {
+            target: NotificationState
+
+            function onPopupsChanged() {
+                const empty = NotificationState.popups.length === 0;
+                if (window.empty && !empty)
+                    window.chosenScreen = ActiveScreen.screen;
+                window.empty = empty;
+            }
+        }
 
         Item {
             id: inputArea

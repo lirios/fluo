@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What is drawn on the output, front to back.
+//! What is drawn on an output, front to back.
 
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,10 @@ use smithay::{
         },
         gles::GlesRenderer,
     },
-    desktop::{layer_map_for_output, utils::send_frames_surface_tree},
+    desktop::{
+        layer_map_for_output,
+        utils::{bbox_from_surface_tree, send_frames_surface_tree},
+    },
     input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -64,6 +67,7 @@ impl Aurora {
         &self,
         renderer: &mut GlesRenderer,
         window: &Window,
+        output_origin: Point<i32, Logical>,
         scale: Scale<f64>,
         now: Instant,
     ) -> Vec<OutputElement> {
@@ -83,7 +87,6 @@ impl Aurora {
         let frame = animation.frame(Rectangle::new(location, outer.size), now);
 
         // Draw at the usual place, then shrink around the top left corner and move
-        let output_origin = self.output_geometry().unwrap_or_default().loc;
         let top_left = (location - output_origin)
             .to_f64()
             .to_physical(scale)
@@ -107,7 +110,7 @@ impl Aurora {
     }
 
     /// The cursor surface and drag icon, with where to draw them.
-    fn pointer_surfaces(&self) -> Vec<(WlSurface, Point<i32, Logical>)> {
+    pub(crate) fn pointer_surfaces(&self) -> Vec<(WlSurface, Point<i32, Logical>)> {
         let pointer = self.seat.get_pointer().unwrap();
         let location = pointer.current_location().to_i32_round();
         let mut surfaces = Vec::new();
@@ -154,13 +157,18 @@ impl Aurora {
         let Some(icon) = self.named_cursor() else {
             return Vec::new();
         };
-        let image = cursors.image(icon);
+        let Some(geometry) = self.output_geometry(output) else {
+            return Vec::new();
+        };
+        let image = cursors.image(icon, output.current_scale().integer_scale());
         let scale = Scale::from(output.current_scale().fractional_scale());
-        let output_origin = self.output_geometry().unwrap_or_default().loc;
         let pointer = self.seat.get_pointer().unwrap();
-        let location = (pointer.current_location().to_i32_round() - image.hotspot - output_origin)
-            .to_f64()
-            .to_physical(scale);
+        let location = pointer.current_location().to_i32_round::<i32>().to_f64() - image.hotspot;
+        let shown = Rectangle::new(location, image.size.to_f64());
+        if !shown.overlaps(geometry.to_f64()) {
+            return Vec::new();
+        }
+        let location = (location - geometry.loc.to_f64()).to_physical(scale);
         match MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             location,
@@ -178,21 +186,35 @@ impl Aurora {
         }
     }
 
+    /// Brings the desktop up to date before drawing it.
+    pub(crate) fn refresh_desktop(&mut self, time: Duration) {
+        self.space.refresh();
+        self.popups.cleanup();
+        self.wlr_toplevel_sync_outputs();
+        self.refresh_pointer_focus(time.as_millis() as u32);
+        self.finish_animations(Instant::now());
+        for window in self.space.elements() {
+            window.update_decoration(self.window_scale(window));
+        }
+        self.send_scales();
+    }
+
+    /// `scale` is how many pixels to draw for each logical one, which is the
+    /// scale of the output unless it is shown at another size.
     pub(crate) fn output_elements(
-        &mut self,
+        &self,
         renderer: &mut GlesRenderer,
         output: &Output,
+        scale: Scale<f64>,
     ) -> Vec<OutputElement> {
         let now = Instant::now();
-        self.finish_animations(now);
-        for window in self.space.elements() {
-            window.update_decoration();
-        }
-
-        let scale = Scale::from(output.current_scale().fractional_scale());
-        let output_origin = self.output_geometry().unwrap_or_default().loc;
+        let output_geometry = self.output_geometry(output).unwrap_or_default();
+        let output_origin = output_geometry.loc;
         let mut elements = Vec::new();
         for (surface, location) in self.pointer_surfaces() {
+            if !bbox_from_surface_tree(&surface, location).overlaps(output_geometry) {
+                continue;
+            }
             let location = (location - output_origin)
                 .to_f64()
                 .to_physical(scale)
@@ -209,7 +231,7 @@ impl Aurora {
 
         // Nothing of the session is drawn, even while there is no lock surface
         if self.is_locked() {
-            if let Some(surface) = self.lock_surface() {
+            if let Some(surface) = self.lock_surface(output) {
                 elements.extend(render_elements_from_surface_tree::<_, OutputElement>(
                     renderer,
                     &surface,
@@ -226,7 +248,7 @@ impl Aurora {
         let animated: Vec<_> = self
             .animated_windows()
             .iter()
-            .flat_map(|window| self.animated_elements(renderer, window, scale, now))
+            .flat_map(|window| self.animated_elements(renderer, window, output_origin, scale, now))
             .collect();
 
         let map = layer_map_for_output(output);
@@ -246,7 +268,7 @@ impl Aurora {
                 .collect()
         };
 
-        let fullscreen = self.fullscreen_window();
+        let fullscreen = self.fullscreen_window(output);
         elements.extend(layers(renderer, Layer::Overlay));
         elements.extend(animated);
         if fullscreen.is_none() {
@@ -284,19 +306,25 @@ impl Aurora {
         }
     }
 
-    /// Tell visible clients that they may draw their next frame.
+    /// Tell the clients visible on an output that they may draw their next
+    /// frame. Each follows one output, even when others show it too.
     pub(crate) fn send_frames(&self, output: &Output, time: Duration) {
-        for (surface, _) in self.pointer_surfaces() {
-            send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
+        let pointer = self.seat.get_pointer().unwrap().current_location();
+        if self.output_at(pointer).as_ref() == Some(output) {
+            for (surface, _) in self.pointer_surfaces() {
+                send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
+            }
         }
         if self.is_locked() {
-            if let Some(surface) = self.lock_surface() {
+            if let Some(surface) = self.lock_surface(output) {
                 send_frames_surface_tree(&surface, output, time, None, |_, _| Some(output.clone()));
             }
             return;
         }
         for window in self.space.elements() {
-            window.send_frame(output, time);
+            if self.output_for_window(window).as_ref() == Some(output) {
+                window.send_frame(output, time);
+            }
         }
         for layer in layer_map_for_output(output).layers() {
             layer.send_frame(output, time, None, |_, _| Some(output.clone()));

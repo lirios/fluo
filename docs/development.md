@@ -14,6 +14,10 @@ In VS Code, open **Tasks: Run Task** and run **Fluo: Run compositor**. Fluo
 opens a window on the host desktop and starts
 [the shell](architecture/compositor.md#the-shell-process).
 
+**Fluo: Run compositor with several screens** opens a window for each screen of
+[screens.yaml](examples/screens.yaml), which can be edited while Fluo runs. See
+[simulating screens](architecture/outputs.md#simulating-screens).
+
 The nested compositor needs a graphical session with EGL support. When running
 from the dev container, it needs access to the host display and working EGL.
 
@@ -53,6 +57,8 @@ export SETTEI_SCHEMA_DIR="$PWD/target/schemas"
 export QML_IMPORT_PATH="$PWD/target/debug/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 cargo run -p fluo-compositor
 ```
+
+To simulate other screens, add `-- --screens=docs/examples/screens.yaml`.
 
 In a second terminal, run a native Wayland app. Replace
 `wayland-1` with the socket name printed by Fluo:

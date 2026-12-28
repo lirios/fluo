@@ -6,6 +6,7 @@ import Quickshell
 import Fluo.Compositor
 import Fluo.Services.Computer
 
+import qs.Components
 import qs.Modules.Lock
 import qs.Modules.Media
 import qs.Modules.Osd
@@ -63,7 +64,7 @@ Scope {
             break;
         case "power-off":
             if (Computer.canPowerOff)
-                PowerState.request(PowerActions.shutDown, Quickshell.screens[0]);
+                PowerState.request(PowerActions.shutDown, ActiveScreen.screen);
             break;
         case "volume-mute":
             toggleMute();

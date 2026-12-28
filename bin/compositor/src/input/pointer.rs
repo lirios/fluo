@@ -5,18 +5,18 @@
 
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend,
-        PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+        Axis, AxisSource, ButtonState, Event, InputBackend, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent,
     },
     input::pointer::{
         AxisFrame, ButtonEvent, CursorIcon, Focus, GrabStartData, MotionEvent, RelativeMotionEvent,
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{Logical, Point, SERIAL_COUNTER, Serial},
 };
 
 use super::{
-    Target,
+    Positions, Target,
     grabs::{MoveGrab, ResizeGrab, resize_cursor},
 };
 use crate::{
@@ -31,17 +31,6 @@ use crate::{
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const DOUBLE_CLICK_MS: u32 = 400;
-
-/// Keep a location on the pixels of an area.
-fn clamp_to(location: Point<f64, Logical>, area: Rectangle<i32, Logical>) -> Point<f64, Logical> {
-    let min = area.loc.to_f64();
-    let max = (area.loc + area.size).to_f64() - Point::from((1.0, 1.0));
-    (
-        location.x.clamp(min.x, max.x.max(min.x)),
-        location.y.clamp(min.y, max.y.max(min.y)),
-    )
-        .into()
-}
 
 #[derive(Default)]
 pub(crate) struct PointerState {
@@ -129,24 +118,29 @@ impl Aurora {
         }
     }
 
-    pub(super) fn pointer_motion<B: InputBackend>(&mut self, event: B::PointerMotionAbsoluteEvent) {
-        let Some(geometry) = self.output_geometry() else {
+    pub(super) fn pointer_motion<B: InputBackend>(
+        &mut self,
+        event: B::PointerMotionAbsoluteEvent,
+        positions: Option<Positions<'_>>,
+    ) {
+        let Some(location) = self.absolute_location::<B>(&event, positions) else {
             return;
         };
-        let location = event.position_transformed(geometry.size) + geometry.loc.to_f64();
+        // A drag that leaves a window that shows a screen goes on past its edge
+        let location = self.nearest_on_screen(location);
+        self.set_active_output(self.output_at(location));
         self.move_pointer(location, event.time_msec());
     }
 
-    /// Motion of a mouse or touchpad, which stops at the edges of the output.
+    /// Motion of a mouse or touchpad, which stops at the edges of the desktop.
     pub(super) fn pointer_motion_relative<B: InputBackend>(
         &mut self,
         event: B::PointerMotionEvent,
     ) {
-        let Some(geometry) = self.output_geometry() else {
-            return;
-        };
         let pointer = self.seat.get_pointer().unwrap();
-        let location = clamp_to(pointer.current_location() + event.delta(), geometry);
+        let current = pointer.current_location();
+        let location = self.constrain_pointer(current, current + event.delta());
+        self.set_active_output(self.output_at(location));
         let focus = self.pointer_moved(location, event.time_msec());
         // For clients that lock or confine the pointer, such as games
         pointer.relative_motion(
@@ -172,8 +166,7 @@ impl Aurora {
                     self.set_keyboard_focus(Some(layer.wl_surface().clone()));
                 }
             }
-            // The lock surface already has the keyboard
-            Some(Target::Lock(..)) => {}
+            Some(Target::Lock(surface, _)) => self.focus_lock_surface(surface),
             None => self.set_keyboard_focus(None),
         }
     }
@@ -185,6 +178,9 @@ impl Aurora {
         let state = event.state();
         let time = event.time_msec();
         let location = pointer.current_location();
+        if state == ButtonState::Pressed {
+            self.set_active_output(self.output_at(location));
+        }
         let send = |aurora: &mut Self| {
             let pointer = aurora.seat.get_pointer().unwrap();
             pointer.button(
@@ -366,22 +362,5 @@ impl Aurora {
         }
         pointer.axis(self, frame);
         pointer.frame(self);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn locations_stay_on_the_pixels_of_the_area() {
-        let area = Rectangle::new((100, 50).into(), (1280, 720).into());
-        let clamp = |x, y| {
-            let point = clamp_to((x, y).into(), area);
-            (point.x, point.y)
-        };
-        assert_eq!(clamp(500.5, 300.25), (500.5, 300.25));
-        assert_eq!(clamp(-20.0, 2000.0), (100.0, 769.0));
-        assert_eq!(clamp(1500.0, 10.0), (1379.0, 50.0));
     }
 }

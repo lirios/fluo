@@ -27,9 +27,8 @@ ModalDialog {
     // that was called off does not go unnoticed
     function show(action: var, screen: ShellScreen) {
         dialog.action = action;
-        dialog.screen = screen;
         dialog.remaining = dialog.timeout;
-        if (!dialog.open()) {
+        if (!dialog.open(screen)) {
             dialog.waiting = {
                 action: action,
                 screen: screen

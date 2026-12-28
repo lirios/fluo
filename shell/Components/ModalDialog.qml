@@ -20,8 +20,11 @@ Scope {
     // with the flags of ClosePolicy. Outside means on the scrim of any screen.
     property int closePolicy: ClosePolicy.CloseOnPressOutside | ClosePolicy.CloseOnEscape
 
-    // Screen the dialog is shown on, the others only get the scrim
-    property ShellScreen screen: Quickshell.screens[0] ?? null
+    // Screen the dialog is shown on, the others only get the scrim. It is
+    // chosen when the dialog opens.
+    readonly property ShellScreen screen: ActiveScreen.present(_chosenScreen)
+
+    property ShellScreen _chosenScreen: null
 
     // Title and text are shown as plain text
     property string title
@@ -51,9 +54,9 @@ Scope {
     // The user closed it as closePolicy allows, rather than with an action
     signal dismissed
 
-    // Returns false, without opening, if another dialog is open and does not
-    // yield
-    function open() {
+    // Opens on the given screen, or else on the one the user is at. Returns
+    // false, without opening, if another dialog is open and does not yield.
+    function open(where = null) {
         const current = ModalState.current;
         if (current && current !== dialog) {
             if (!current.yields) {
@@ -65,6 +68,8 @@ Scope {
         // A popup would stay below the scrim, holding the input
         PopupState.close();
         ModalState.current = dialog;
+        if (!_opened)
+            _chosenScreen = where ?? ActiveScreen.screen;
         _opened = true;
         return true;
     }

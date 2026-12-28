@@ -295,7 +295,7 @@ impl Aurora {
             root = parent;
         }
         if self.is_locked() {
-            return self.lock_surface() == Some(root);
+            return self.is_lock_surface(&root);
         }
         if let Some(popup) = self.popups.find_popup(&root) {
             let Ok(popup_root) = find_popup_root_surface(&popup) else {

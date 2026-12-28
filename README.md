@@ -32,6 +32,8 @@ files:
 * [pango](https://gitlab.gnome.org/GNOME/pango)
 * [cairo](https://gitlab.freedesktop.org/cairo/cairo), including cairo-gobject
 * [libdrm](https://gitlab.freedesktop.org/mesa/drm)
+* [libdisplay-info](https://gitlab.freedesktop.org/emersion/libdisplay-info),
+  0.1 to 0.4
 * [libinput](https://gitlab.freedesktop.org/libinput/libinput)
 * [Mesa](https://gitlab.freedesktop.org/mesa/mesa), for EGL and GBM
 * libudev, from [systemd](https://github.com/systemd/systemd)

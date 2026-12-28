@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Pier Luigi Fiorini
+# SPDX-License-Identifier: CC0-1.0
+
+# A laptop next to a larger monitor, for the nested compositor:
+#
+#     cargo run -p fluo-compositor -- --screens=docs/examples/screens.yaml
+#
+# Save changes to this file while Fluo runs to plug screens in and out, or to
+# set them up differently. See docs/architecture/outputs.md for every key.
+
+screens:
+  - name: eDP-1
+    make: Liri
+    model: Laptop panel
+    serial: "0001"
+    size-mm: [286, 179]
+    mode: 1920x1200@60
+    modes: [1280x800@60]
+    scale: 1.5
+    zoom: 0.5
+
+  - name: DP-1
+    make: Liri
+    model: Desk monitor
+    serial: "0002"
+    size-mm: [597, 336]
+    mode: 2560x1440@60
+    modes: [1920x1080@60, 1280x720@60]
+    zoom: 0.4

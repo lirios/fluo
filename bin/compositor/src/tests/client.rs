@@ -4,6 +4,7 @@
 //! A minimal Wayland client that records what the compositor tells it.
 
 use std::{
+    collections::{HashMap, HashSet},
     fs::File,
     os::unix::fs::FileExt,
     os::{fd::AsFd, unix::net::UnixStream},
@@ -11,12 +12,21 @@ use std::{
 
 use fluo_shell_protocol::client::fluo_shell_v1::{self, FluoShellV1};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+    backend::ObjectId,
+    delegate_noop,
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer::WlBuffer, wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_output,
-        wl_pointer, wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm, wl_shm_pool::WlShmPool,
-        wl_surface::WlSurface, wl_touch,
+        wl_buffer::WlBuffer,
+        wl_callback,
+        wl_compositor::WlCompositor,
+        wl_keyboard, wl_output, wl_pointer,
+        wl_registry::WlRegistry,
+        wl_seat::WlSeat,
+        wl_shm,
+        wl_shm_pool::WlShmPool,
+        wl_surface::{self, WlSurface},
+        wl_touch,
     },
 };
 use wayland_protocols::ext::idle_notify::v1::client::{
@@ -53,12 +63,19 @@ use wayland_protocols::xdg::{
 };
 use wayland_protocols_wlr::{
     foreign_toplevel::v1::client::{
-        zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
+        zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
         zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
     },
     layer_shell::v1::client::{
         zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
         zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
+    },
+    output_management::v1::client::{
+        zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1,
+        zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
+        zwlr_output_head_v1::{self, ZwlrOutputHeadV1},
+        zwlr_output_manager_v1::{self, ZwlrOutputManagerV1},
+        zwlr_output_mode_v1::{self, ZwlrOutputModeV1},
     },
 };
 
@@ -92,6 +109,10 @@ pub(super) struct Recorded {
     pub(super) button_serial: Option<u32>,
     /// Size of the latest layer surface configure.
     pub(super) layer_size: (u32, u32),
+    /// The latest scale each surface was told to draw at, by its id
+    pub(super) scales: HashMap<u32, i32>,
+    /// How many layer surfaces the compositor closed.
+    pub(super) closed_layers: usize,
     /// How many popups the compositor dismissed.
     pub(super) dismissed_popups: usize,
     /// How many locks were confirmed, and how many refused.
@@ -108,8 +129,40 @@ pub(super) struct Recorded {
     pub(super) brightness: Vec<u32>,
     /// What the idle notifications told, by the number given to each
     pub(super) idle: Vec<(usize, bool)>,
+    /// The outputs bound by [`Client::bind_outputs`], with their names
+    pub(super) outputs: Vec<(wl_output::WlOutput, String)>,
+    /// The outputs the shell was told that the user is at
+    pub(super) active_outputs: Vec<String>,
+    /// The heads of the output manager, without the ones that are gone
+    pub(super) heads: Vec<Head>,
+    /// The latest serial of the output manager
+    pub(super) heads_serial: u32,
+    /// What became of each output configuration
+    pub(super) configured: Vec<Configured>,
+    /// Which toplevel handle entered or left which output
+    pub(super) handle_outputs: Vec<(ObjectId, ObjectId, bool)>,
     /// Whether the shortcuts inhibitor was told to be active, each time
     pub(super) inhibiting: Vec<bool>,
+}
+
+/// What the output manager tells about a screen
+pub(super) struct Head {
+    pub(super) resource: ZwlrOutputHeadV1,
+    pub(super) name: String,
+    pub(super) make: String,
+    pub(super) serial: String,
+    pub(super) enabled: bool,
+    pub(super) mode: Option<ObjectId>,
+    pub(super) modes: Vec<(ZwlrOutputModeV1, (i32, i32))>,
+    pub(super) position: (i32, i32),
+    pub(super) scale: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Configured {
+    Succeeded,
+    Failed,
+    Cancelled,
 }
 
 pub(super) struct Surface {
@@ -145,6 +198,14 @@ pub(super) struct Client {
     pub(super) seat: Option<WlSeat>,
     globals: Option<Globals>,
     list: Option<GlobalList>,
+    /// The names of the globals of the outputs that are bound
+    bound_outputs: HashSet<u32>,
+}
+
+impl Recorded {
+    pub(super) fn head(&self, name: &str) -> &Head {
+        self.heads.iter().find(|head| head.name == name).unwrap()
+    }
 }
 
 struct Globals {
@@ -169,6 +230,7 @@ impl Client {
             seat: None,
             globals: None,
             list: None,
+            bound_outputs: HashSet::new(),
         }
     }
 
@@ -182,7 +244,7 @@ impl Client {
         seat.get_touch(&qh, ());
         self.seat = Some(seat);
         self.globals = Some(Globals {
-            compositor: list.bind(&qh, 1..=5, ()).unwrap(),
+            compositor: list.bind(&qh, 1..=6, ()).unwrap(),
             shm: list.bind(&qh, 1..=1, ()).unwrap(),
             wm_base: list.bind(&qh, 1..=5, ()).unwrap(),
             decorations: list.bind(&qh, 1..=1, ()).unwrap(),
@@ -259,14 +321,64 @@ impl Client {
         manager.lock(&self.qh(), ())
     }
 
+    /// Bind the outputs that are not bound yet. A roundtrip gives their names.
+    pub(super) fn bind_outputs(&mut self) {
+        let list = self.list.as_ref().unwrap();
+        for global in list.contents().clone_list() {
+            if global.interface != "wl_output" || !self.bound_outputs.insert(global.name) {
+                continue;
+            }
+            let output =
+                list.registry()
+                    .bind::<wl_output::WlOutput, _, _>(global.name, 4, &self.qh(), ());
+            self.recorded.outputs.push((output, String::new()));
+        }
+    }
+
+    pub(super) fn output(&self, name: &str) -> wl_output::WlOutput {
+        let outputs = &self.recorded.outputs;
+        let (output, _) = outputs.iter().rfind(|(_, other)| other == name).unwrap();
+        output.clone()
+    }
+
+    /// Follow the screens, as a display settings tool does.
+    pub(super) fn manage_outputs(&self) -> ZwlrOutputManagerV1 {
+        let list = self.list.as_ref().unwrap();
+        list.bind(&self.qh(), 1..=4, ()).unwrap()
+    }
+
+    pub(super) fn configuration(
+        &self,
+        manager: &ZwlrOutputManagerV1,
+        serial: u32,
+    ) -> ZwlrOutputConfigurationV1 {
+        manager.create_configuration(serial, &self.qh(), ())
+    }
+
+    pub(super) fn enable_head(
+        &self,
+        configuration: &ZwlrOutputConfigurationV1,
+        head: &str,
+    ) -> ZwlrOutputConfigurationHeadV1 {
+        configuration.enable_head(&self.recorded.head(head).resource, &self.qh(), ())
+    }
+
     pub(super) fn lock_surface(
         &self,
         lock: &ExtSessionLockV1,
     ) -> (WlSurface, ExtSessionLockSurfaceV1) {
+        self.lock_surface_on(lock, &self.globals().output)
+    }
+
+    pub(super) fn lock_surface_on(
+        &self,
+        lock: &ExtSessionLockV1,
+        output: &wl_output::WlOutput,
+    ) -> (WlSurface, ExtSessionLockSurfaceV1) {
         let qh = self.qh();
         let globals = self.globals();
         let surface = globals.compositor.create_surface(&qh, ());
-        let role = lock.get_lock_surface(&surface, &globals.output, &qh, ());
+        let role = lock.get_lock_surface(&surface, output, &qh, ());
         (surface, role)
     }
 
@@ -334,12 +446,20 @@ impl Client {
 
     /// A panel reserving `height` pixels at the bottom of the output.
     pub(super) fn panel(&self, height: i32) -> (WlSurface, ZwlrLayerSurfaceV1) {
+        self.panel_on(None, height)
+    }
+
+    pub(super) fn panel_on(
+        &self,
+        output: Option<&wl_output::WlOutput>,
+        height: i32,
+    ) -> (WlSurface, ZwlrLayerSurfaceV1) {
         let qh = self.qh();
         let globals = self.globals();
         let surface = globals.compositor.create_surface(&qh, ());
         let layer = globals.layer_shell.get_layer_surface(
             &surface,
-            None,
+            output,
             zwlr_layer_shell_v1::Layer::Top,
             "panel".into(),
             &qh,
@@ -423,6 +543,7 @@ impl Dispatch<FluoShellV1, ()> for Recorded {
         match event {
             fluo_shell_v1::Event::PowerMenu { serial } => state.power_menus.push(serial),
             fluo_shell_v1::Event::Brightness { percent } => state.brightness.push(percent),
+            fluo_shell_v1::Event::ActiveOutput { name } => state.active_outputs.push(name),
             fluo_shell_v1::Event::Shortcut {
                 name,
                 state: key_state,
@@ -660,14 +781,17 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for Recorded {
         _connection: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let zwlr_layer_surface_v1::Event::Configure {
-            serial,
-            width,
-            height,
-        } = event
-        {
-            state.layer_size = (width, height);
-            proxy.ack_configure(serial);
+        match event {
+            zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } => {
+                state.layer_size = (width, height);
+                proxy.ack_configure(serial);
+            }
+            zwlr_layer_surface_v1::Event::Closed => state.closed_layers += 1,
+            _ => {}
         }
     }
 }
@@ -756,9 +880,172 @@ impl Dispatch<WlRegistry, GlobalListContents> for Recorded {
 }
 
 delegate_noop!(Recorded: ignore WlCompositor);
-delegate_noop!(Recorded: ignore wl_output::WlOutput);
+delegate_noop!(Recorded: ignore ZwlrOutputConfigurationHeadV1);
+
+impl Dispatch<wl_output::WlOutput, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, known)) = state.outputs.iter_mut().find(|(other, _)| other == proxy)
+        {
+            *known = name;
+        }
+    }
+}
+
+impl Dispatch<ZwlrOutputManagerV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrOutputManagerV1,
+        event: zwlr_output_manager_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_output_manager_v1::Event::Head { head } => state.heads.push(Head {
+                resource: head,
+                name: String::new(),
+                make: String::new(),
+                serial: String::new(),
+                enabled: false,
+                mode: None,
+                modes: Vec::new(),
+                position: (0, 0),
+                scale: 0.0,
+            }),
+            zwlr_output_manager_v1::Event::Done { serial } => state.heads_serial = serial,
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(Recorded, ZwlrOutputManagerV1, [
+        zwlr_output_manager_v1::EVT_HEAD_OPCODE => (ZwlrOutputHeadV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrOutputHeadV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrOutputHeadV1,
+        event: zwlr_output_head_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        use zwlr_output_head_v1::Event;
+        // One that a test has forgotten about is not followed
+        let Some(index) = state.heads.iter().position(|head| head.resource == *proxy) else {
+            return;
+        };
+        let head = &mut state.heads[index];
+        match event {
+            Event::Name { name } => head.name = name,
+            Event::Make { make } => head.make = make,
+            Event::SerialNumber { serial_number } => head.serial = serial_number,
+            Event::Enabled { enabled } => head.enabled = enabled != 0,
+            Event::Mode { mode } => head.modes.push((mode, (0, 0))),
+            Event::CurrentMode { mode } => head.mode = Some(mode.id()),
+            Event::Position { x, y } => head.position = (x, y),
+            Event::Scale { scale } => head.scale = scale,
+            Event::Finished => {
+                state.heads.remove(index);
+            }
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(Recorded, ZwlrOutputHeadV1, [
+        zwlr_output_head_v1::EVT_MODE_OPCODE => (ZwlrOutputModeV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrOutputModeV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrOutputModeV1,
+        event: zwlr_output_mode_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        for head in &mut state.heads {
+            match event {
+                zwlr_output_mode_v1::Event::Size { width, height } => {
+                    for (_, size) in head.modes.iter_mut().filter(|(mode, _)| mode == proxy) {
+                        *size = (width, height);
+                    }
+                }
+                zwlr_output_mode_v1::Event::Finished => {
+                    head.modes.retain(|(mode, _)| mode != proxy);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<ZwlrOutputConfigurationV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrOutputConfigurationV1,
+        event: zwlr_output_configuration_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        use zwlr_output_configuration_v1::Event;
+        state.configured.push(match event {
+            Event::Succeeded => Configured::Succeeded,
+            Event::Failed => Configured::Failed,
+            Event::Cancelled => Configured::Cancelled,
+            _ => return,
+        });
+    }
+}
+
+impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrForeignToplevelHandleV1,
+        event: zwlr_foreign_toplevel_handle_v1::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        use zwlr_foreign_toplevel_handle_v1::Event;
+        let (output, enter) = match event {
+            Event::OutputEnter { output } => (output, true),
+            Event::OutputLeave { output } => (output, false),
+            _ => return,
+        };
+        state.handle_outputs.push((proxy.id(), output.id(), enter));
+    }
+}
+
 delegate_noop!(Recorded: ignore ExtSessionLockManagerV1);
-delegate_noop!(Recorded: ignore WlSurface);
+
+impl Dispatch<WlSurface, ()> for Recorded {
+    fn event(
+        state: &mut Self,
+        proxy: &WlSurface,
+        event: wl_surface::Event,
+        _data: &(),
+        _connection: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_surface::Event::PreferredBufferScale { factor } = event {
+            state.scales.insert(proxy.id().protocol_id(), factor);
+        }
+    }
+}
+
 delegate_noop!(Recorded: ignore WlSeat);
 delegate_noop!(Recorded: ignore wl_shm::WlShm);
 delegate_noop!(Recorded: ignore WlShmPool);
@@ -768,4 +1055,3 @@ delegate_noop!(Recorded: ignore XdgPositioner);
 delegate_noop!(Recorded: ignore XdgSurface);
 delegate_noop!(Recorded: ignore ZxdgDecorationManagerV1);
 delegate_noop!(Recorded: ignore ZwlrLayerShellV1);
-delegate_noop!(Recorded: ignore ZwlrForeignToplevelHandleV1);

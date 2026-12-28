@@ -12,9 +12,14 @@ cairo-rs = "0.21"
 fluo-backlight = { path = "../../crates/backlight" }
 fluo-logind = { path = "../../crates/logind" }
 fluo-shell-protocol = { path = "../../crates/shell-protocol", features = ["server"] }
+# The make, model and serial number of screens, from their EDID
+libdisplay-info = "0.4"
 pango = "0.21"
 pangocairo = "0.21"
 rustix = { version = "1", features = ["fs"] }
+# The file that describes the screens to simulate
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize"] }
 # Restores the backlight before a signal ends the compositor
 signal-hook = "0.3"
 # The tty backend opens devices through logind, so libseat is left out
@@ -30,6 +35,8 @@ smithay = { version = "0.7", default-features = false, features = [
     "renderer_gl",
     "wayland_frontend",
 ] }
+# The version smithay uses, to draw on the windows of the winit backend
+wayland-egl = "0.32"
 xcursor = "0.3"
 # The Qt bridge is for QML; the compositor only reads settings
 settei = { git = "https://github.com/lirios/settei.git", default-features = false }
