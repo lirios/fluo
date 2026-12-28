@@ -40,6 +40,9 @@ MD.TextField {
     trailing: Row {
         MD.IconButton {
             visible: passwordField.secret
+            type: MD.IconButton.Type.Standard
+            contentColor: passwordField.trailingContentColor
+            disabledContentColor: passwordField.trailingContentColor
             icon.name: passwordField.passwordVisible ? "visibility_off" : "visibility"
             onClicked: {
                 passwordField.passwordVisible = !passwordField.passwordVisible;
