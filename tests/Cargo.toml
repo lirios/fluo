@@ -52,6 +52,11 @@ path = "polkit.rs"
 harness = false
 
 [[test]]
+name = "screen_labels"
+path = "screen_labels.rs"
+harness = false
+
+[[test]]
 name = "screens"
 path = "screens.rs"
 harness = false

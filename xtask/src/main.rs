@@ -18,9 +18,10 @@ use std::process::{Command, ExitCode};
 use clap::{Args, Parser, Subcommand};
 
 /// The URIs of the QML modules in imports/
-const MODULES: [&str; 9] = [
+const MODULES: [&str; 10] = [
     "Fluo.Compositor",
     "Fluo.Dialogs",
+    "Fluo.ScreenLabels",
     "Fluo.Services.AccountsService",
     "Fluo.Services.Audio",
     "Fluo.Services.Brightness",

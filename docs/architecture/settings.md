@@ -70,6 +70,11 @@ app bar, such as discarding the changes. `errorMessage` shows below the title.
 A module with such pages has `subpage` and `closeSubpage()`, so that Escape and
 the Back key leave the page first.
 
+## Displays
+
+[Screens](outputs.md#from-the-settings) has how the module sets the screens up, and
+how they [show their names](outputs.md#which-screen-is-which) while it is open.
+
 ## Region & Language
 
 The module sets the two keys of `io.liri.fluo.locale`: the language, for

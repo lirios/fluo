@@ -1194,6 +1194,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluo-screen-labels"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "enumflags2",
+ "futures-util",
+ "tempfile",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
+name = "fluo-screen-labels-qml"
+version = "0.1.0"
+dependencies = [
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-lib",
+ "fluo-qml-plugin",
+ "fluo-screen-labels",
+]
+
+[[package]]
 name = "fluo-screens"
 version = "0.1.0"
 dependencies = [

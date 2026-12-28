@@ -12,6 +12,7 @@ import qs.Modules.Osd
 import qs.Modules.Polkit
 import qs.Modules.Portal
 import qs.Modules.Power
+import qs.Modules.ScreenLabels
 import qs.Modules.Shelf
 import qs.Modules.Shortcuts
 
@@ -43,4 +44,6 @@ ShellRoot {
     Shortcuts {}
 
     Osd {}
+
+    ScreenLabels {}
 }

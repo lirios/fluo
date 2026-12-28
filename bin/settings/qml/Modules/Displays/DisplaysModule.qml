@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Fluid as MD
+import Fluo.ScreenLabels
 import Fluo.Services.Brightness
 import Fluo.Services.Screens
 import io.liri.Fluo.Settings
@@ -50,6 +51,11 @@ ModulePage {
         function onApplyFailed() {
             page.failed = true;
         }
+    }
+
+    // The screens show their names while the user is here
+    ScreenLabelsRequest {
+        active: Application.state === Qt.ApplicationActive
     }
 
     ConfirmPopup {}

@@ -139,6 +139,31 @@ is killed during the countdown, the new setup stays.
 **Orientation** is how the monitor was turned. The transform is that of the picture,
 which goes the other way: a monitor turned right has `90`, which is counterclockwise.
 
+### Which screen is which
+
+While the Displays module is open and the settings are the active application,
+each screen shows its name in its top left corner: the connector, with the
+monitor below it as the module calls it. It takes no input. With only one screen
+there is nothing to tell apart, and no label.
+
+The shell draws the labels (`shell/Modules/ScreenLabels/`), and is asked for them
+on the session bus. The bus name and the interface are
+`io.liri.Fluo.ScreenLabels`, and the object is `/io/liri/Fluo/ScreenLabels`:
+
+| Method | Meaning |
+| --- | --- |
+| `Show()` | Show the labels until the caller hides them, or leaves the bus |
+| `Hide()` | The caller does not need them anymore |
+
+They are shown while at least one program wants them. One that crashes leaves the
+bus, so they never stay behind. Any program may call it: it carries no text, so
+nobody can put words on the screens with it.
+
+`fluo-screen-labels` (`crates/screen-labels/`) has both sides, and `Fluo.ScreenLabels`
+(`imports/screen-labels/`) has them for QML: `ScreenLabels` for the shell, and
+`ScreenLabelsRequest` for the settings, which asks again when the shell restarts.
+Under another desktop nobody answers, and there are no labels.
+
 ### Scales
 
 Every surface is told the scale to draw at (`wl_surface.preferred_buffer_scale`),
@@ -242,8 +267,7 @@ as the screens are to have both agree.
 
 ## Current limits
 
-- **No mirroring** and no main screen. The settings cannot show which monitor is
-  which either.
+- **No mirroring** and no main screen.
 - **Windows do not go back** to a screen that is plugged in again.
 - **No `wp-fractional-scale-v1`**, no adaptive sync and no color management.
 - **No keyboard shortcuts** to move windows between screens.
