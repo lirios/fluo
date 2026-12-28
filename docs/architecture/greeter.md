@@ -180,6 +180,10 @@ service (`/etc/pam.d/greetd`) that your distribution sets up for greetd. The
 user needs a writable home, or `XDG_STATE_HOME`, for the Quickshell state, and
 access to the seat's devices through logind.
 
+The screens of the greeter are not set up as the user's: it has
+[setups](outputs.md#remembering-setups) of its own, in the state directory of its
+user.
+
 ## Trying it without greetd
 
 `tools/mock-greetd.py` is a stand-in for greetd that accepts the password

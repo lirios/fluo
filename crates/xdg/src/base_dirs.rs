@@ -19,6 +19,11 @@ pub fn data_dirs() -> Vec<PathBuf> {
     data_dirs_from(|name| env::var_os(name))
 }
 
+/// `$XDG_STATE_HOME`, or nothing without a home directory
+pub fn state_home() -> Option<PathBuf> {
+    home_dir(&|name| env::var_os(name), "XDG_STATE_HOME", ".local/state")
+}
+
 /// `$XDG_RUNTIME_DIR`, if it is set to an absolute path
 pub fn runtime_dir() -> Option<PathBuf> {
     absolute(env::var_os("XDG_RUNTIME_DIR"))
@@ -42,15 +47,21 @@ fn data_dirs_from(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
 
 // Unset or empty variables take the specification's defaults, and relative
 // paths are ignored
+fn home_dir(var: &impl Fn(&str) -> Option<OsString>, name: &str, default: &str) -> Option<PathBuf> {
+    // An empty path is not absolute
+    absolute(var(name)).or_else(|| absolute(var("HOME")).map(|home| home.join(default)))
+}
+
+// The same for a home directory followed by a list of others
 fn search_path(
     var: &impl Fn(&str) -> Option<OsString>,
     (home_var, home_default): (&str, &str),
     (dirs_var, dirs_default): (&str, &str),
 ) -> Vec<PathBuf> {
-    let set = |name: &str| var(name).filter(|value| !value.is_empty());
-    let home = absolute(set(home_var))
-        .or_else(|| absolute(set("HOME")).map(|home| home.join(home_default)));
-    let dirs = set(dirs_var).unwrap_or_else(|| dirs_default.into());
+    let home = home_dir(var, home_var, home_default);
+    let dirs = var(dirs_var)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| dirs_default.into());
     home.into_iter()
         .chain(env::split_paths(&dirs).filter(|dir| dir.is_absolute()))
         .collect()
@@ -112,5 +123,17 @@ mod tests {
             [PathBuf::from("/home/user/.config"), "/etc/xdg".into()]
         );
         assert!(data_dirs_from(env(&[])).len() == 2);
+    }
+
+    #[test]
+    fn the_state_has_a_directory_of_its_own() {
+        let state = |vars: &[(&str, &str)]| home_dir(&env(vars), "XDG_STATE_HOME", ".local/state");
+        let home = ("HOME", "/home/user");
+        let default = Some(PathBuf::from("/home/user/.local/state"));
+        assert_eq!(state(&[home]), default);
+        assert_eq!(state(&[home, ("XDG_STATE_HOME", "")]), default);
+        assert_eq!(state(&[home, ("XDG_STATE_HOME", "relative")]), default);
+        assert_eq!(state(&[home, ("XDG_STATE_HOME", "/s")]), Some("/s".into()));
+        assert_eq!(state(&[]), None);
     }
 }

@@ -16,6 +16,7 @@ mod power;
 mod ready;
 mod render;
 mod runtime;
+mod setups;
 mod shell;
 mod state;
 #[cfg(test)]

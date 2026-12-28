@@ -116,6 +116,33 @@ That is the next whole scale on a screen with a fractional one, and Fluo scales
 the surface down. Titlebars and named cursors are drawn at the next whole scale
 too.
 
+## Remembering setups
+
+Fluo remembers what clients apply, and goes back to it by itself when it starts
+and when a screen is plugged in or unplugged (`bin/compositor/src/setups.rs`).
+A setup belongs to the set of monitors that are plugged in together: a laptop on
+its own has one, and with the monitor on the desk another. It has everything
+that clients can change. The panel behind a closed lid is not in the set while
+there is another screen.
+
+- **What is saved:** every configuration that a client applied and that worked,
+  whichever tool it came from. Testing one, blanking and the lid save nothing.
+- **Monitors never together before:** the ones that stay are left as they are. A
+  new one is on, next to the others, with the mode, scale and transform of the
+  last setup it was in.
+- **The same monitor** has the same connector, make, model and serial number.
+  Failing that, one with the same make, model and serial number will do,
+  because docks do not always name their connectors the same, and cables get
+  swapped.
+- **What does not work anymore:** a monitor that lacks its mode, such as behind
+  another cable, gets the one it prefers. When the GPU refuses the setup, the
+  screens go back to what they were before, and the setup stays saved.
+
+On a console the setups are in `$XDG_STATE_HOME/fluo/screens.yaml`, or
+`~/.local/state/fluo/screens.yaml`, the most recent first and at most 100 of
+them. Fluo reads the file when it starts and replaces it when a setup is
+applied. To start over, delete it while logged out.
+
 ## Simulating screens
 
 The winit backend shows one screen of the size of its window, called `Fluo-1`,
@@ -172,6 +199,10 @@ applies what changed about the others. A screen whose entry did not change
 keeps what clients set. When the file has a mistake, the compositor prints it
 and keeps the screens as they are.
 
+**Remembering.** [Setups](#remembering-setups) are only remembered until the
+compositor ends, and nothing is written, so that it always starts with what the
+file says. Changing the entry of a screen forgets them all.
+
 **Moving between windows.** The host moves the pointer, so it goes from one
 window to the next as they are on the host. With a button held down, the host
 keeps sending the motion to the window where it started, and Fluo carries it
@@ -180,8 +211,6 @@ as the screens are to have both agree.
 
 ## Current limits
 
-- **Nothing is remembered.** What clients set is gone when the screen is
-  unplugged, or the compositor ends. `kanshi` can apply it again.
 - **Windows do not go back** to a screen that is plugged in again.
 - **No `wp-fractional-scale-v1`**, no adaptive sync and no color management.
 - **No keyboard shortcuts** to move windows between screens.

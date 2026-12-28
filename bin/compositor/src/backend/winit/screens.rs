@@ -18,12 +18,13 @@ use smithay::{
     utils::{Logical, Point, Transform},
 };
 
-use crate::edid::Monitor;
+use crate::{
+    edid::Monitor,
+    outputs::{Turn, parse_mode, parse_transform},
+};
 
 /// Scales and zooms beyond these are mistakes
 const SCALES: std::ops::RangeInclusive<f64> = 0.1..=10.0;
-/// The largest width or height
-const MAX_SIZE: i32 = 16384;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,14 +50,6 @@ struct Entry {
     zoom: Option<f64>,
 }
 
-/// `90` is a number, and `flipped-90` is not
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Turn {
-    Degrees(u32),
-    Name(String),
-}
-
 /// A screen to simulate.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FakeScreen {
@@ -79,47 +72,6 @@ impl FakeScreen {
     pub(super) fn is_same_monitor(&self, other: &FakeScreen) -> bool {
         self.name == other.name && self.monitor == other.monitor && self.edid == other.edid
     }
-}
-
-/// Reads `1920x1080@60`, or `1920x1080` for 60 Hz.
-fn parse_mode(text: &str) -> Result<Mode, String> {
-    let parsed = || {
-        let (size, refresh) = text.split_once('@').unwrap_or((text, "60"));
-        let (width, height) = size.split_once('x')?;
-        let width: i32 = width.trim().parse().ok()?;
-        let height: i32 = height.trim().parse().ok()?;
-        let refresh: f64 = refresh.trim().parse().ok()?;
-        let sides = 1..=MAX_SIZE;
-        (sides.contains(&width) && sides.contains(&height) && (1.0..=1000.0).contains(&refresh))
-            .then(|| Mode {
-                size: (width, height).into(),
-                refresh: (refresh * 1000.0).round() as i32,
-            })
-    };
-    parsed().ok_or_else(|| format!("\"{text}\" is not a mode, such as 1920x1080@60"))
-}
-
-fn parse_transform(turn: &Turn) -> Result<Transform, String> {
-    let name = match turn {
-        Turn::Degrees(degrees) => degrees.to_string(),
-        Turn::Name(name) => name.clone(),
-    };
-    Ok(match name.as_str() {
-        "normal" | "0" => Transform::Normal,
-        "90" => Transform::_90,
-        "180" => Transform::_180,
-        "270" => Transform::_270,
-        "flipped" => Transform::Flipped,
-        "flipped-90" => Transform::Flipped90,
-        "flipped-180" => Transform::Flipped180,
-        "flipped-270" => Transform::Flipped270,
-        _ => {
-            return Err(format!(
-                "\"{name}\" is not a transform: use normal, 90, 180 or 270, or flipped, \
-                 flipped-90, flipped-180 or flipped-270"
-            ));
-        }
-    })
 }
 
 fn in_range(name: &str, value: Option<f64>) -> Result<f64, String> {

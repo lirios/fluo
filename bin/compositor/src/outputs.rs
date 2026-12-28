@@ -9,6 +9,7 @@
 
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use smithay::{
     desktop::{layer_map_for_output, utils::with_surfaces_surface_tree},
     output::{Mode, Output, Scale as OutputScale},
@@ -27,6 +28,11 @@ use crate::{
 /// How long a screen that went away is still announced, so that clients
 /// racing with it do not get a protocol error.
 const GLOBAL_REMOVAL_DELAY: Duration = Duration::from_secs(10);
+
+/// Scales beyond these leave nothing to see
+pub(crate) const SCALES: std::ops::RangeInclusive<f64> = 0.25..=10.0;
+/// The largest width or height of a mode
+pub(crate) const MAX_SIZE: i32 = 16384;
 
 /// A screen that is plugged in, whether it is on or not.
 pub(crate) struct Screen {
@@ -176,6 +182,78 @@ impl Screens {
             self.retired.push((Instant::now(), global));
         }
     }
+}
+
+/// Reads `1920x1080@60`, or `1920x1080` for 60 Hz.
+pub(crate) fn parse_mode(text: &str) -> Result<Mode, String> {
+    let parsed = || {
+        let (size, refresh) = text.split_once('@').unwrap_or((text, "60"));
+        let (width, height) = size.split_once('x')?;
+        let width: i32 = width.trim().parse().ok()?;
+        let height: i32 = height.trim().parse().ok()?;
+        let refresh: f64 = refresh.trim().parse().ok()?;
+        let sides = 1..=MAX_SIZE;
+        (sides.contains(&width) && sides.contains(&height) && (1.0..=1000.0).contains(&refresh))
+            .then(|| Mode {
+                size: (width, height).into(),
+                refresh: (refresh * 1000.0).round() as i32,
+            })
+    };
+    parsed().ok_or_else(|| format!("\"{text}\" is not a mode, such as 1920x1080@60"))
+}
+
+/// Writes a mode as [`parse_mode`] reads it, to the millihertz.
+pub(crate) fn format_mode(mode: Mode) -> String {
+    let Size { w, h, .. } = mode.size;
+    let refresh = format!("{:.3}", f64::from(mode.refresh) / 1000.0);
+    let refresh = refresh.trim_end_matches('0').trim_end_matches('.');
+    format!("{w}x{h}@{refresh}")
+}
+
+/// A transform in a file: `90` is a number, and `flipped-90` is not
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Turn {
+    Degrees(u32),
+    Name(String),
+}
+
+impl From<Transform> for Turn {
+    fn from(transform: Transform) -> Self {
+        match transform {
+            Transform::Normal => Turn::Name("normal".into()),
+            Transform::_90 => Turn::Degrees(90),
+            Transform::_180 => Turn::Degrees(180),
+            Transform::_270 => Turn::Degrees(270),
+            Transform::Flipped => Turn::Name("flipped".into()),
+            Transform::Flipped90 => Turn::Name("flipped-90".into()),
+            Transform::Flipped180 => Turn::Name("flipped-180".into()),
+            Transform::Flipped270 => Turn::Name("flipped-270".into()),
+        }
+    }
+}
+
+pub(crate) fn parse_transform(turn: &Turn) -> Result<Transform, String> {
+    let name = match turn {
+        Turn::Degrees(degrees) => degrees.to_string(),
+        Turn::Name(name) => name.clone(),
+    };
+    Ok(match name.as_str() {
+        "normal" | "0" => Transform::Normal,
+        "90" => Transform::_90,
+        "180" => Transform::_180,
+        "270" => Transform::_270,
+        "flipped" => Transform::Flipped,
+        "flipped-90" => Transform::Flipped90,
+        "flipped-180" => Transform::Flipped180,
+        "flipped-270" => Transform::Flipped270,
+        _ => {
+            return Err(format!(
+                "\"{name}\" is not a transform: use normal, 90, 180 or 270, or flipped, \
+                 flipped-90, flipped-180 or flipped-270"
+            ));
+        }
+    })
 }
 
 /// The scale of an output, which clients only know rounded up.
@@ -445,6 +523,14 @@ impl Aurora {
         self.output_for_rect(pixel(to))
             .and_then(|output| self.output_geometry(&output))
             .map_or(to, |geometry| clamp_to(to, geometry))
+    }
+
+    /// Sets the screens up as they were the last time that the same ones were
+    /// plugged in, after some came or went: `plugged_in` are the new ones.
+    /// The layout has to follow.
+    pub(crate) fn recall_setup(&mut self, plugged_in: &[String]) {
+        let states = self.setups.recall(&self.screens, plugged_in);
+        self.screens.set_states(&states);
     }
 
     /// Makes the desktop follow the screens, after some were added, removed

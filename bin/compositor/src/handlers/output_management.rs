@@ -25,16 +25,12 @@ use smithay::{
 };
 
 use crate::{
-    outputs::{Screen, ScreenState},
+    outputs::{MAX_SIZE, SCALES, Screen, ScreenState},
     state::Aurora,
 };
 
 const VERSION: u32 = 4;
 
-/// Scales beyond these leave nothing to see
-const SCALES: std::ops::RangeInclusive<f64> = 0.25..=10.0;
-/// The largest width or height of a custom mode
-const MAX_SIZE: i32 = 16384;
 /// For a custom mode that does not say
 const DEFAULT_REFRESH: i32 = 60_000;
 
@@ -375,7 +371,7 @@ impl Aurora {
         }
     }
 
-    /// Sets the screens up, or leaves them as they were.
+    /// Sets the screens up and remembers it, or leaves them as they were.
     fn set_up_screens(
         &mut self,
         backend: &mut impl ScreenBackend,
@@ -389,7 +385,9 @@ impl Aurora {
             if let Err(error) = backend.follow_screens(self) {
                 eprintln!("Could not set the screens up as they were: {error}");
             }
-        })
+        })?;
+        self.setups.remember(&self.screens);
+        Ok(())
     }
 }
 

@@ -260,13 +260,25 @@ impl Nested {
     /// is left as it is now.
     fn configure(&mut self, aurora: &mut Aurora, config: Vec<FakeScreen>) {
         let old = self.config.replace(config.clone()).unwrap_or_default();
+        // What the file says now wins over what clients set before
+        let edited = old.iter().any(|screen| {
+            config
+                .iter()
+                .any(|new| new.name == screen.name && new != screen)
+        });
+        if edited {
+            aurora.setups.forget();
+        }
+        let mut unplugged = false;
         for screen in &old {
             let same = config.iter().any(|new| new.is_same_monitor(screen));
             if !same && aurora.screens.find(&screen.name).is_some() {
                 println!("Unplugging {}", screen.name);
                 aurora.screens.remove(&aurora.display, &screen.name);
+                unplugged = true;
             }
         }
+        let mut plugged_in = Vec::new();
         for (index, screen) in config.iter().enumerate() {
             let name = &screen.name;
             let output = match aurora.screens.find(name) {
@@ -274,6 +286,7 @@ impl Nested {
                 Some(plugged) => plugged.output.clone(),
                 None => {
                     println!("Plugging in {name}");
+                    plugged_in.push(name.clone());
                     let output = screen.monitor.output(name.clone());
                     let serial = screen.monitor.serial.clone();
                     aurora
@@ -304,6 +317,9 @@ impl Nested {
         }
         let names: Vec<_> = config.iter().map(|screen| screen.name.as_str()).collect();
         aurora.screens.sort_by_names(&names);
+        if unplugged || !plugged_in.is_empty() {
+            aurora.recall_setup(&plugged_in);
+        }
         aurora.layout_screens();
         self.sync_windows(aurora);
     }
@@ -478,6 +494,7 @@ impl Nested {
                 let name = self.windows[index].output.name();
                 println!("Unplugging {name}");
                 aurora.screens.remove(&aurora.display, &name);
+                aurora.recall_setup(&[]);
                 aurora.layout_screens();
                 self.sync_windows(aurora);
                 if self.windows.is_empty() && self.waiting.is_empty() {

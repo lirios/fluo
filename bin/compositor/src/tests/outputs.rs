@@ -12,6 +12,7 @@ use super::{client::Configured, *};
 use crate::{
     handlers::ScreenBackend,
     outputs::{ScreenState, output_scale},
+    setups::Setups,
 };
 
 const LEFT_SCREEN: &str = "eDP-1";
@@ -43,12 +44,14 @@ impl Harness {
     fn unplug(&mut self, name: &str) {
         let display = self.aurora.display.clone();
         self.aurora.screens.remove(&display, name);
+        self.aurora.recall_setup(&[]);
         self.aurora.layout_screens();
         self.roundtrip();
     }
 
     fn plug(&mut self, index: usize, name: &str, size: (i32, i32)) {
         self.aurora.screens.insert(index, screen(name, size));
+        self.aurora.recall_setup(&[name.into()]);
         self.aurora.layout_screens();
         // The client learns of the global first
         self.roundtrip();
@@ -699,4 +702,113 @@ fn a_setup_made_for_other_screens_is_cancelled() {
     configuration.apply();
     harness.configure(true);
     assert_eq!(harness.client.recorded.configured, [Configured::Cancelled]);
+}
+
+/// Put the second screen below the first, at twice the scale.
+fn stack(harness: &mut Harness) {
+    harness.ask(|client, configuration| {
+        client
+            .enable_head(configuration, LEFT_SCREEN)
+            .set_position(0, 0);
+        let head = client.enable_head(configuration, RIGHT_SCREEN);
+        head.set_position(0, 720);
+        head.set_scale(2.0);
+        configuration.apply();
+    });
+    harness.configure(true);
+}
+
+/// Turn the first screen off.
+fn turn_left_off(harness: &mut Harness) {
+    harness.ask(|client, configuration| {
+        configuration.disable_head(&client.recorded.head(LEFT_SCREEN).resource);
+        client.enable_head(configuration, RIGHT_SCREEN);
+        configuration.apply();
+    });
+    harness.configure(true);
+}
+
+#[test]
+fn a_screen_that_is_plugged_in_again_is_set_up_as_it_was() {
+    let mut harness = two_screens(ClientState::default());
+    stack(&mut harness);
+    harness.unplug(RIGHT_SCREEN);
+    harness.plug(1, RIGHT_SCREEN, (1920, 1080));
+    let right = harness.output(RIGHT_SCREEN);
+    assert_eq!(
+        harness.aurora.output_geometry(&right),
+        Some(Rectangle::new((0, 720).into(), (960, 540).into()))
+    );
+}
+
+#[test]
+fn each_set_of_screens_has_its_own_setup() {
+    let mut harness = two_screens(ClientState::default());
+    harness.unplug(RIGHT_SCREEN);
+    harness.ask(|client, configuration| {
+        client
+            .enable_head(configuration, LEFT_SCREEN)
+            .set_scale(2.0);
+        configuration.apply();
+    });
+    harness.configure(true);
+    harness.plug(1, RIGHT_SCREEN, (1920, 1080));
+    // Together for the first time, so the one that stayed is as it was
+    let states = harness.aurora.screens.states();
+    assert_eq!((states[0].scale, states[1].scale), (2.0, 1.0));
+
+    turn_left_off(&mut harness);
+    harness.unplug(RIGHT_SCREEN);
+    let states = harness.aurora.screens.states();
+    assert_eq!((states[0].enabled, states[0].scale), (true, 2.0));
+    harness.plug(1, RIGHT_SCREEN, (1920, 1080));
+    let on = harness.aurora.screens.states();
+    let on: Vec<_> = on.iter().map(|state| state.enabled).collect();
+    assert_eq!(on, [false, true]);
+}
+
+#[test]
+fn only_a_setup_that_was_applied_is_remembered() {
+    let mut harness = two_screens(ClientState::default());
+    for (apply, works) in [(false, true), (true, false)] {
+        harness.ask(|client, configuration| {
+            client.enable_head(configuration, LEFT_SCREEN);
+            client
+                .enable_head(configuration, RIGHT_SCREEN)
+                .set_scale(2.0);
+            if apply {
+                configuration.apply();
+            } else {
+                configuration.test();
+            }
+        });
+        harness.configure(works);
+    }
+    assert_eq!(
+        harness.client.recorded.configured,
+        [Configured::Succeeded, Configured::Failed]
+    );
+    assert_eq!(
+        harness.aurora.setups.recall(&harness.aurora.screens, &[]),
+        []
+    );
+}
+
+#[test]
+fn a_setup_outlives_the_compositor() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("fluo/screens.yaml");
+    let mut harness = two_screens(ClientState::default());
+    harness.aurora.setups = Setups::load(file.clone());
+    stack(&mut harness);
+    let wanted = harness.aurora.screens.states();
+    drop(harness);
+
+    let mut harness = two_screens(ClientState::default());
+    assert_ne!(harness.aurora.screens.states(), wanted);
+    harness.aurora.setups = Setups::load(file);
+    harness
+        .aurora
+        .recall_setup(&[LEFT_SCREEN.into(), RIGHT_SCREEN.into()]);
+    assert_eq!(harness.aurora.screens.states(), wanted);
 }

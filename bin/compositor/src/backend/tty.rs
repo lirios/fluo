@@ -23,6 +23,7 @@ use fluo_logind::{
     controller::{Event as Logind, PauseKind, device_numbers},
     power::Action,
 };
+use fluo_xdg::base_dirs;
 use rustix::fs::OFlags;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use smithay::{
@@ -78,9 +79,13 @@ use crate::{
     ready::Ready,
     render::OutputElement,
     runtime::{self, Runtime},
+    setups::Setups,
     shell::{self, Role},
     state::Aurora,
 };
+
+/// Where the setups of the screens are, in the user's state directory.
+const SETUPS_FILE: &str = "fluo/screens.yaml";
 
 /// The formats of the buffers the screen shows, in order of preference.
 const SCANOUT_FORMATS: [Fourcc; 2] = [Fourcc::Xrgb8888, Fourcc::Argb8888];
@@ -343,6 +348,10 @@ pub(crate) fn run(mut ready: Ready, role: Role) -> Result<(), Box<dyn Error>> {
         handle: handle.clone(),
         start: Instant::now(),
     };
+    match base_dirs::state_home() {
+        Some(state) => aurora.setups = Setups::load(state.join(SETUPS_FILE)),
+        None => eprintln!("How the screens are set up will not be saved: there is no home"),
+    }
     tty.update_outputs(&mut aurora);
     tty.apply_idle_stages(&mut aurora);
 
@@ -536,17 +545,21 @@ impl Tty {
         if plugged.is_empty() {
             println!("No screen is plugged in");
         }
+        let mut unplugged = false;
         for old in std::mem::take(&mut self.plugged) {
             if !plugged.iter().any(|new| new.is_same_monitor(&old)) {
                 self.stop_driving(&old.name);
                 aurora.screens.remove(&aurora.display, &old.name);
+                unplugged = true;
             }
         }
+        let mut plugged_in = Vec::new();
         for (index, connector) in plugged.iter().enumerate() {
             if aurora.screens.find(&connector.name).is_none()
                 && let Some(screen) = new_screen(connector)
             {
                 aurora.screens.insert(index, screen);
+                plugged_in.push(connector.name.clone());
             }
         }
         let names: Vec<_> = plugged
@@ -562,12 +575,45 @@ impl Tty {
                 screen.enabled = true;
             }
         }
+        let before = aurora.screens.states();
+        // Otherwise they stay as the user has them now
+        let recalled = if unplugged || !plugged_in.is_empty() {
+            self.recall(aurora, &plugged_in)
+        } else {
+            Vec::new()
+        };
+        aurora.screens.set_states(&recalled);
         aurora.screens.ensure_one_is_on();
-        for (name, error) in self.drive_screens(aurora) {
+        let mut failed = self.drive_screens(aurora);
+        if !failed.is_empty() && !recalled.is_empty() {
+            for (name, error) in &failed {
+                eprintln!("Could not set {name} up as it was the last time: {error}");
+            }
+            aurora.screens.set_states(&before);
+            aurora.screens.ensure_one_is_on();
+            failed = self.drive_screens(aurora);
+        }
+        for (name, error) in failed {
             eprintln!("Could not drive {name}: {error}");
             self.give_up_on(aurora, &name);
         }
         self.finish_layout(aurora);
+    }
+
+    /// How the screens were set up the last time, in modes that they have. One
+    /// that lacks its mode, such as behind another cable, keeps the current.
+    fn recall(&self, aurora: &Aurora, plugged_in: &[String]) -> Vec<ScreenState> {
+        let mut states = aurora.setups.recall(&aurora.screens, plugged_in);
+        for state in &mut states {
+            let connector = self
+                .plugged
+                .iter()
+                .find(|connector| connector.name == state.name);
+            state.mode = state
+                .mode
+                .filter(|mode| connector.is_some_and(|known| known.find_mode(*mode).is_some()));
+        }
+        states
     }
 
     /// Counts a screen that could not be turned on as off, until something

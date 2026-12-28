@@ -40,6 +40,7 @@ use crate::{
     keybindings::Bindings,
     outputs::Screens,
     peripherals::Keymap,
+    setups::Setups,
     window::Window,
 };
 
@@ -68,6 +69,8 @@ pub(crate) struct Aurora {
     pub(crate) space: Space<Window>,
     /// What is plugged in, of which `space` has the outputs that are on.
     pub(crate) screens: Screens,
+    /// How the screens were set up, to do it again when they are back.
+    pub(crate) setups: Setups,
     /// The clients that set the screens up.
     pub(crate) output_management: OutputManagement,
     pub(crate) popups: PopupManager,
@@ -130,6 +133,7 @@ impl Aurora {
             seat,
             space: Space::default(),
             screens: Screens::default(),
+            setups: Setups::default(),
             output_management: OutputManagement::new(display),
             popups: PopupManager::default(),
             pending_popup_grab: None,
